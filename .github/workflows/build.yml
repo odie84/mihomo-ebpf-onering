@@ -1,0 +1,41 @@
+name: Build & Release mihomo-ebpf-onering (arm64)
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.5'
+      - name: Build embedded mihomo-ebpf (linux/arm64)
+        run: |
+          mkdir -p embed
+          git clone --depth 1 -b mishka-ebpf https://github.com /tmp/mihomo-src
+          cd /tmp/mihomo-src
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor with_ebpf" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .
+      - name: Prepare embedded OneRing engine
+        run: |
+          find . -maxdepth 3 -type f -name 'onering-engine-arm64*' ! -path './embed/*' -exec mv {} embed/ \;
+          [ -f embed/onering-engine-arm64.gz ] && gzip -df embed/onering-engine-arm64.gz
+          chmod +x embed/mihomo-ebpf-arm64 embed/onering-engine-arm64
+          ls -lh embed/
+      - name: Build single-binary mihomo-ebpf-onering (linux/arm64)
+        run: |
+          rm -f go.mod go.sum
+          go mod init mihomo-ebpf-onering
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o mihomo-ebpf-onering-linux-arm64 .
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-ebpf-onering
+          name: Mihomo-eBPF-Onering (AArch64 Standalone)
+          files: mihomo-ebpf-onering-linux-arm64
+          make_latest: true
