@@ -18,7 +18,8 @@ jobs:
       - name: Build embedded mihomo-ebpf (linux/arm64)
         run: |
           mkdir -p embed
-          git clone --depth 1 -b mishka-ebpf https://github.com /tmp/mihomo-src
+          REPO="Vstory/mihomo"
+          git clone --depth 1 -b mishka-ebpf "https://github.com{REPO}.git" /tmp/mihomo-src
           cd /tmp/mihomo-src
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor with_ebpf" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .
       - name: Prepare embedded OneRing engine
