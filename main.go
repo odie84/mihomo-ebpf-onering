@@ -201,7 +201,22 @@ func extractField(body, key string) string {
 	return ""
 }
 
+func isEBPFActive() bool {
+	if strings.Contains(strings.ToLower(os.Args[0]), "ebpf") {
+		return true
+	}
+	if ini, err := os.ReadFile("/etc/xbox/setting.ini"); err == nil {
+		if regexp.MustCompile(`(?m)^\s*network_mode\s*=\s*["']?ebpf["']?`).Match(ini) {
+			return true
+		}
+	}
+	return false
+}
+
 func injectEBPFListener(yamlText string) string {
+	if !isEBPFActive() {
+		return yamlText
+	}
 	reTun := regexp.MustCompile(`(?ms)(^tun:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+enable:\s*)true`)
 	yamlText = reTun.ReplaceAllString(yamlText, "${1}false")
 	if regexp.MustCompile(`(?m)^listeners:\s*$`).MatchString(yamlText) {
@@ -215,7 +230,10 @@ func injectEBPFListener(yamlText string) string {
 		"      enable: false\n" +
 		"    shared:\n" +
 		"      enable: true\n" +
-		"      interface: [br-lan]\n"
+		"      data-plane: packet_rewrite\n" +
+		"      interface: [br-lan]\n" +
+		"      ipv6: false\n" +
+		"      bypass-private-address: true\n"
 	return yamlText + ebpfBlock
 }
 
