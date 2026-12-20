@@ -12,18 +12,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Vstory/mihomo
+          ref: mishka-ebpf
+          path: mihomo-src
+          clean: false
+      - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/meow-onering
           path: meow-repo
-      - name: Prepare embedded OneRing engine
+          clean: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.5'
+      - name: Build embedded engines (linux/arm64)
         run: |
+          mkdir -p embed
+          (cd mihomo-src && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor with_ebpf" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .)
           find meow-repo . -maxdepth 3 -type f -name '*onering-engine*' ! -path './embed/*' ! -path './mihomo-src/*' -exec cp {} embed/ \;
           [ -f embed/onering-engine-arm64.gz ] && gzip -df embed/onering-engine-arm64.gz
           chmod +x embed/mihomo-ebpf-arm64 embed/onering-engine-arm64
           ls -lh embed/
       - name: Build single-binary mihomo-ebpf-onering (linux/arm64)
         run: |
-          rm -f go.mod go.sum
+          rm -rf mihomo-src meow-repo go.mod go.sum
           go mod init mihomo-ebpf-onering
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o mihomo-ebpf-onering-linux-arm64 .
       - name: Publish to GitHub Releases
@@ -33,3 +46,4 @@ jobs:
           name: Mihomo-eBPF-Onering (AArch64 Standalone)
           files: mihomo-ebpf-onering-linux-arm64
           make_latest: true
+
