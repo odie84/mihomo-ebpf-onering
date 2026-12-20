@@ -13,9 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: Vstory/mihomo
-          ref: mishka-ebpf
-          path: mihomo-src
+          repository: ${{ github.repository_owner }}/meow-onering
+          path: meow-repo
       - name: Build embedded mihomo-ebpf (linux/arm64)
         run: |
           mkdir -p embed
@@ -23,11 +22,7 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor with_ebpf" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .
       - name: Prepare embedded OneRing engine
         run: |
-          find . -maxdepth 3 -type f -name '*onering-engine*' ! -path './embed/*' ! -path './mihomo-src/*' -exec mv {} embed/ \;
-          if ! ls embed/*onering-engine* >/dev/null 2>&1; then
-            git clone --depth 1 "https://github.com{GITHUB_REPOSITORY_OWNER}/meow-onering.git" /tmp/meow-repo
-            find /tmp/meow-repo -maxdepth 3 -type f -name '*onering-engine*' -exec cp {} embed/ \;
-          fi
+          find meow-repo . -maxdepth 3 -type f -name '*onering-engine*' ! -path './embed/*' ! -path './mihomo-src/*' -exec cp {} embed/ \;
           [ -f embed/onering-engine-arm64.gz ] && gzip -df embed/onering-engine-arm64.gz
           chmod +x embed/mihomo-ebpf-arm64 embed/onering-engine-arm64
           ls -lh embed/
