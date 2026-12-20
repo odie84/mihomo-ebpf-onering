@@ -202,15 +202,19 @@ func extractField(body, key string) string {
 }
 
 func injectEBPFListener(yamlText string) string {
+	reTun := regexp.MustCompile(`(?ms)(^tun:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+enable:\s*)true`)
+	yamlText = reTun.ReplaceAllString(yamlText, "${1}false")
 	if regexp.MustCompile(`(?m)^listeners:\s*$`).MatchString(yamlText) {
 		return yamlText
 	}
 	ebpfBlock := "\nlisteners:\n" +
 		"  - name: xbox-ebpf\n" +
 		"    type: ebpf\n" +
-		"    mode: hybrid\n" +
 		"    dns-mode: hijack\n" +
+		"    local:\n" +
+		"      enable: false\n" +
 		"    shared:\n" +
+		"      enable: true\n" +
 		"      interface: [br-lan]\n"
 	return yamlText + ebpfBlock
 }
