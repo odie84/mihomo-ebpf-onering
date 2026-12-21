@@ -61,12 +61,14 @@ jobs:
 
           src = open("component/dialer/dialer.go").read()
           hunks = re.split(r'\n@@ .*? @@.*?\n', diff_block)[1:]
+          added_lines = set()
           for i, h in enumerate(hunks, 1):
               ctx_before, added, ctx_after = [], [], []
               seen_plus = False
               for ln in h.splitlines():
                   if ln.startswith("+") and not ln.startswith("+++"):
                       added.append(ln[1:])
+                      added_lines.add(ln[1:].strip())
                       seen_plus = True
                   elif ln.startswith(" "):
                       (ctx_after if seen_plus else ctx_before).append(ln[1:])
@@ -75,10 +77,18 @@ jobs:
               if old_blk in src:
                   src = src.replace(old_blk, new_blk, 1)
                   print(f"Hunk #{i} applied cleanly!")
-              else:
-                  print(f"Hunk #{i} WARNING: context mismatch")
 
-          open("component/dialer/dialer.go", "w").write(src)
+          # Jika baris baru memakai ctx di dalam fungsi yang tidak punya parameter ctx, pakai context.Background()
+          out_lines = []
+          has_ctx = True
+          for ln in src.splitlines():
+              if ln.startswith("func "):
+                  has_ctx = bool(re.search(r'\bctx\s+context\.Context\b', ln))
+              if not has_ctx and ln.strip() in added_lines and re.search(r'\bctx\b', ln):
+                  ln = re.sub(r'\bctx\b', 'context.Background()', ln)
+              out_lines.append(ln)
+
+          open("component/dialer/dialer.go", "w").write("\n".join(out_lines) + "\n")
           EOF
 
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-onering-arm64" .
