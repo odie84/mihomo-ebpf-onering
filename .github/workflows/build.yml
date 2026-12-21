@@ -57,28 +57,26 @@ jobs:
 
           patch_txt = open("../clash-onering-kit/onering.patch").read()
           m = re.search(r'diff --git a/component/dialer/dialer\.go b/component/dialer/dialer\.go\n(.*?)(?=\ndiff --git |\Z)', patch_txt, re.S)
-          assert m, "Diff dialer.go tidak ditemukan"
           diff_block = m.group(1)
 
           src = open("component/dialer/dialer.go").read()
           hunks = re.split(r'\n@@ .*? @@.*?\n', diff_block)[1:]
-          for h in hunks:
-              ctx_before = []
-              added = []
+          for i, h in enumerate(hunks, 1):
+              ctx_before, added, ctx_after = [], [], []
               seen_plus = False
               for ln in h.splitlines():
                   if ln.startswith("+") and not ln.startswith("+++"):
                       added.append(ln[1:])
                       seen_plus = True
-                  elif ln.startswith(" ") and not seen_plus:
-                      ctx_before.append(ln[1:])
-              anchor = "\n".join(ctx_before[-3:])
-              ins = "\n".join(added)
-              if anchor and anchor in src:
-                  src = src.replace(anchor, anchor + "\n" + ins, 1)
-                  print("Applied dialer hunk after:", repr(ctx_before[-1]))
+                  elif ln.startswith(" "):
+                      (ctx_after if seen_plus else ctx_before).append(ln[1:])
+              old_blk = "\n".join(ctx_before + ctx_after)
+              new_blk = "\n".join(ctx_before + added + ctx_after)
+              if old_blk in src:
+                  src = src.replace(old_blk, new_blk, 1)
+                  print(f"Hunk #{i} applied cleanly!")
               else:
-                  print("WARNING anchor not matched:", repr(anchor))
+                  print(f"Hunk #{i} WARNING: context mismatch")
 
           open("component/dialer/dialer.go", "w").write(src)
           EOF
