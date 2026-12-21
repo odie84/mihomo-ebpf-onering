@@ -64,7 +64,7 @@ jobs:
                   moved.append(ln)
                   continue
               clean.append(ln)
-              if in_ctx_fn and moved and ln.strip().endswith("{"):
+              if in_ctx_fn and moved and ("applyOptions" in ln or "dialFunc :=" in ln):
                   clean.extend(moved)
                   moved = []
           open(fn, "w").writelines(clean)
