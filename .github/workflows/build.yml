@@ -59,7 +59,7 @@ jobs:
           in_ctx_fn = False
           for ln in lines:
               if ln.startswith("func "):
-                  in_ctx_fn = "ctx context.Context" in ln
+                  in_ctx_fn = ln.startswith("func dialContext(")
               if not in_ctx_fn and "ctx" in ln and ("Context" in ln or "Interface" in ln or "Mark" in ln or "dialFunc" in ln):
                   moved.append(ln)
                   continue
