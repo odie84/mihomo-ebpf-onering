@@ -52,16 +52,22 @@ jobs:
 
           # Pastikan tidak ada sisa file .rej yang belum masuk
           python3 - << 'EOF'
-          import glob, os
-
-          rejs = glob.glob("**/*.rej", recursive=True)
-          if rejs:
-              print("Memeriksa sisa hunk .rej:", rejs)
-              for r in rejs:
-                  target = r[:-4]
-                  rej_txt = open(r).read()
-                  print(f"--- {r} ---\n{rej_txt}")
-                  os.remove(r)
+          fn = "component/dialer/dialer.go"
+          lines = open(fn).readlines()
+          moved = []
+          clean = []
+          in_ctx_fn = False
+          for ln in lines:
+              if ln.startswith("func "):
+                  in_ctx_fn = "ctx context.Context" in ln
+              if not in_ctx_fn and "ctx" in ln and ("Context" in ln or "Interface" in ln or "Mark" in ln):
+                  moved.append(ln)
+                  continue
+              clean.append(ln)
+              if in_ctx_fn and moved and ln.strip().endswith("{"):
+                  clean.extend(moved)
+                  moved = []
+          open(fn, "w").writelines(clean)
           EOF
 
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-onering-arm64" .
