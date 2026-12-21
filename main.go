@@ -36,24 +36,36 @@ func extractBin(data []byte, name string) (string, error) {
 }
 
 func main() {
-	orPath, err := extractBin(mihomoOneringBin, "mihomo-onering-core")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "extract mihomo-onering:", err)
-		os.Exit(1)
-	}
-	ebpfPath, err := extractBin(mihomoEbpfBin, "mihomo-ebpf-core")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "extract mihomo-ebpf:", err)
-		os.Exit(1)
-	}
-
 	invoked := filepath.Base(os.Args[0])
-	targetBin := orPath
-	if invoked == "mihomo-ebpf" && !strings.Contains(invoked, "onering") {
-		targetBin = ebpfPath
+	useEbpf := invoked == "mihomo-ebpf" && !strings.Contains(invoked, "onering")
+
+	var childArgs []string
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "--ebpf":
+			useEbpf = true
+		case "--onering":
+			useEbpf = false
+		default:
+			childArgs = append(childArgs, arg)
+		}
 	}
 
-	cmd := exec.Command(targetBin, os.Args[1:]...)
+	var (
+		targetBin string
+		err       error
+	)
+	if useEbpf {
+		targetBin, err = extractBin(mihomoEbpfBin, "mihomo-ebpf-core")
+	} else {
+		targetBin, err = extractBin(mihomoOneringBin, "mihomo-onering-core")
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "extract mihomo core:", err)
+		os.Exit(1)
+	}
+
+	cmd := exec.Command(targetBin, childArgs...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
