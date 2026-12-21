@@ -1,8 +1,9 @@
 name: Build & Release mihomo-ebpf-onering (arm64)
+
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
 
 permissions:
   contents: write
@@ -12,38 +13,51 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/checkout@v4
         with:
           repository: Vstory/mihomo
           ref: mishka-ebpf
-          path: mihomo-src
+          path: mihomo-ebpf-src
           clean: false
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ github.repository_owner }}/meow-onering
-          path: meow-repo
-          clean: false
+
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.5'
-      - name: Build embedded engines (linux/arm64)
+          go-version: "stable"
+
+      - name: Build jhopan/clash-onering (OneRing v2 + latest Mihomo) & Vstory eBPF
         run: |
           mkdir -p embed
-          (cd mihomo-src && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor with_ebpf" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .)
-          find meow-repo . -maxdepth 3 -type f -name '*onering-engine*' ! -path './embed/*' ! -path './mihomo-src/*' -exec cp {} embed/ \;
-          [ -f embed/onering-engine-arm64.gz ] && gzip -df embed/onering-engine-arm64.gz
-          chmod +x embed/mihomo-ebpf-arm64 embed/onering-engine-arm64
+          GH="https://github.com"
+
+          # 1. Bangun Mihomo eBPF (Vstory/mihomo mishka-ebpf)
+          (cd mihomo-ebpf-src && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor with_ebpf" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .)
+
+          # 2. Ambil versi terbaru MetaCubeX/mihomo & bangun lewat jhopan/clash-onering
+          MH_VER=$(git ls-remote --tags --sort=-v:refname "${GH}/MetaCubeX/mihomo.git" 'v*' | head -n1 | sed 's|.*/||; s/\^{}//')
+          [ -z "$MH_VER" ] && MH_VER="v1.19.29"
+          echo "MH_VER=${MH_VER}" >> $GITHUB_ENV
+          echo "RELEASE_TAG=${MH_VER}-ebpf-onering" >> $GITHUB_ENV
+
+          git clone --depth 1 "${GH}/jhopan/clash-onering.git" clash-onering-kit
+          cd clash-onering-kit
+          bash build.sh --ver "${MH_VER}" linux-arm64
+          cp dist/mihomo.linux.arm64.onering "$GITHUB_WORKSPACE/embed/mihomo-onering-arm64"
+          cd "$GITHUB_WORKSPACE"
+
+          chmod +x embed/mihomo-ebpf-arm64 embed/mihomo-onering-arm64
           ls -lh embed/
+
       - name: Build single-binary mihomo-ebpf-onering (linux/arm64)
         run: |
-          rm -rf mihomo-src meow-repo go.mod go.sum
+          rm -rf mihomo-ebpf-src clash-onering-kit go.mod go.sum
           go mod init mihomo-ebpf-onering
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o mihomo-ebpf-onering-linux-arm64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o mihomo-ebpf-onering-linux-arm64 .
+
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-ebpf-onering
+          tag_name: ${{ env.RELEASE_TAG }}
           name: Mihomo-eBPF-Onering (AArch64 Standalone)
           files: mihomo-ebpf-onering-linux-arm64
           make_latest: true
-
