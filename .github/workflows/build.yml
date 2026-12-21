@@ -2,6 +2,11 @@ name: Build & Release mihomo-ebpf-onering (arm64)
 
 on:
   workflow_dispatch:
+    inputs:
+      ver:
+        description: "Tag versi MetaCubeX/mihomo (kosongkan untuk otomatis versi terbaru)"
+        required: false
+        default: ""
   push:
     branches: [main, master]
 
@@ -30,73 +35,89 @@ jobs:
           mkdir -p embed
           GH="https://github.com"
 
+          BUILD_TIME=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
           # 1. Bangun Mihomo eBPF (Vstory/mihomo mishka-ebpf)
-          (cd mihomo-ebpf-src && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor with_ebpf" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .)
+          (cd mihomo-ebpf-src && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor with_ebpf" -trimpath -ldflags="-s -w -X 'https://github.com{TARGET_VER}-ebpf' -X 'https://github.com{BUILD_TIME}'" -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .)
+          # 2. Tentukan versi target (input manual atau otomatis tag terbaru MetaCubeX/mihomo)
+          TARGET_VER="${{ github.event.inputs.ver }}"
+          if [ -z "$TARGET_VER" ]; then
+            TARGET_VER=$(git ls-remote --tags --sort=-v:refname "${GH}/MetaCubeX/mihomo.git" 'v*' | head -n1 | sed 's|.*/||; s/\^{}//')
+          fi
+          [ -z "$TARGET_VER" ] && TARGET_VER="v1.19.35"
+          echo "MH_VER=${TARGET_VER}" >> $GITHUB_ENV
+          echo "RELEASE_TAG=${TARGET_VER}-ebpf-onering" >> $GITHUB_ENV
 
-          # 2. Ambil tag terbaru MetaCubeX/mihomo (v1.19.35+) & terapkan patch OneRing v2
-          MH_VER=$(git ls-remote --tags --sort=-v:refname "${GH}/MetaCubeX/mihomo.git" 'v*' | head -n1 | sed 's|.*/||; s/\^{}//')
-          [ -z "$MH_VER" ] && MH_VER="v1.19.35"
-          echo "MH_VER=${MH_VER}" >> $GITHUB_ENV
-          echo "RELEASE_TAG=${MH_VER}-ebpf-onering" >> $GITHUB_ENV
-
+          # 3. Clone penuh MetaCubeX/mihomo agar riwayat commit v1.19.29 -> TARGET_VER tersedia untuk 3-way merge
           git clone --depth 1 "${GH}/jhopan/clash-onering.git" clash-onering-kit
-          git clone --depth 1 --branch "${MH_VER}" "${GH}/MetaCubeX/mihomo.git" mihomo
-
-          cp clash-onering-kit/onering.go mihomo/adapter/outbound/onering.go
+          git clone "${GH}/MetaCubeX/mihomo.git" mihomo
           cd mihomo
+          git config user.name "OneRing Builder"
+          git config user.email "builder@local"
 
-          # Terapkan patch dengan fuzz=3 agar lolos pergeseran baris di v1.19.35+
-          if ! git apply --3way --ignore-whitespace ../clash-onering-kit/onering.patch; then
-            patch -p1 --fuzz=3 --ignore-whitespace --no-backup-if-mismatch < ../clash-onering-kit/onering.patch || true
+          # 4. Terapkan patch pada base asli v1.19.29
+          git checkout -b onering-port v1.19.29
+          cp ../clash-onering-kit/onering.go adapter/outbound/onering.go
+          git apply ../clash-onering-kit/onering.patch
+          git add .
+          git commit -m "Apply OneRing v2 patch on v1.19.29"
+
+          # 5. Merge ke target versi dan selesaikan konflik adapter/outbound/vless.go
+          if ! git merge --no-edit "$TARGET_VER"; then
+            python3 - << 'EOF'
+          import re
+
+          fpath = "adapter/outbound/vless.go"
+          with open(fpath, "r") as f:
+              content = f.read()
+
+          conflict_pattern = (
+              r'<<<<<<< HEAD\n'
+              r'(\s*\} else \{\n'
+              r'\s*requestHost = tlsC\.EffectiveHostName\(requestHost\)\n)'
+              r'=======\n'
+              r'(\s*if ip, err := netip\.ParseAddr\(requestHost\); err == nil && ip\.Is6\(\) \{\n'
+              r'\s*requestHost = "\[" \+ requestHost \+ "\]"\n'
+              r'\s*\}\n)'
+              r'>>>>>>> [^\n]+\n'
+          )
+
+          new_content, count = re.subn(conflict_pattern, r'\2\1', content)
+          if count != 1:
+              raise RuntimeError(f"Pola konflik vless.go tidak cocok persis (count={count})")
+
+          with open(fpath, "w") as f:
+              f.write(new_content)
+          EOF
+            git add adapter/outbound/vless.go
+            git commit --no-edit
           fi
 
-          # Pindahkan baris ctx tepat SETELAH deklarasi dialFunc := di dalam DialContext
-          git checkout -- component/dialer/dialer.go
+          # 6. Perbaiki variabel ctx di component/dialer/dialer.go pada v1.19.35+
           python3 - << 'EOF'
           import re
 
-          patch_txt = open("../clash-onering-kit/onering.patch").read()
-          m = re.search(r'diff --git a/component/dialer/dialer\.go b/component/dialer/dialer\.go\n(.*?)(?=\ndiff --git |\Z)', patch_txt, re.S)
-          diff_block = m.group(1)
+          fpath = "component/dialer/dialer.go"
+          lines = open(fpath).readlines()
+          content = "".join(lines)
+          new_content = re.sub(
+              r'func\s*\(\s*_\s+context\.Context\b',
+              'func(ctx context.Context',
+              content
+          )
+          if new_content == content and len(lines) > 106:
+              lines[106] = lines[106].replace("ctx", "context.Background()")
+              new_content = "".join(lines)
 
-          src = open("component/dialer/dialer.go").read()
-          hunks = re.split(r'\n@@ .*? @@.*?\n', diff_block)[1:]
-          added_lines = set()
-          for i, h in enumerate(hunks, 1):
-              ctx_before, added, ctx_after = [], [], []
-              seen_plus = False
-              for ln in h.splitlines():
-                  if ln.startswith("+") and not ln.startswith("+++"):
-                      added.append(ln[1:])
-                      added_lines.add(ln[1:].strip())
-                      seen_plus = True
-                  elif ln.startswith(" "):
-                      (ctx_after if seen_plus else ctx_before).append(ln[1:])
-              old_blk = "\n".join(ctx_before + ctx_after)
-              new_blk = "\n".join(ctx_before + added + ctx_after)
-              if old_blk in src:
-                  src = src.replace(old_blk, new_blk, 1)
-                  print(f"Hunk #{i} applied cleanly!")
-
-          # Jika baris baru memakai ctx di dalam fungsi yang tidak punya parameter ctx, pakai context.Background()
-          out_lines = []
-          has_ctx = True
-          for ln in src.splitlines():
-              if ln.startswith("func "):
-                  has_ctx = bool(re.search(r'\bctx\s+context\.Context\b', ln))
-              if not has_ctx and ln.strip() in added_lines and re.search(r'\bctx\b', ln):
-                  ln = re.sub(r'\bctx\b', 'context.Background()', ln)
-              out_lines.append(ln)
-
-          open("component/dialer/dialer.go", "w").write("\n".join(out_lines) + "\n")
+          open(fpath, "w").write(new_content)
           EOF
 
+          # 7. Kompilasi Mihomo OneRing v2 (arm64)
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-onering-arm64" .
           cd "$GITHUB_WORKSPACE"
 
           chmod +x embed/mihomo-ebpf-arm64 embed/mihomo-onering-arm64
           ls -lh embed/
-
+      
       - name: Build single-binary mihomo-ebpf-onering (linux/arm64)
         run: |
           rm -rf mihomo-ebpf-src clash-onering-kit mihomo go.mod go.sum
