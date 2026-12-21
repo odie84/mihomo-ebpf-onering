@@ -48,7 +48,15 @@ jobs:
           LD_FLAGS="-s -w -X https://github.com{TARGET_VER} -X https://github.com{BUILD_TIME}"
 
           # 2. Bangun Mihomo eBPF (Vstory/mihomo mishka-ebpf)
-          (cd mihomo-ebpf-src && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor with_ebpf" -trimpath -ldflags="${LD_FLAGS}" -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .)
+          (
+            cd mihomo-ebpf-src
+            PKG=$(go list -m)
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
+              -tags "with_gvisor with_ebpf" \
+              -trimpath \
+              -ldflags="-s -w -X '${PKG}/constant.Version=${TARGET_VER}' -X '${PKG}/constant.BuildTime=${BUILD_TIME}'" \
+              -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .
+          )
 
           # 3. Clone penuh MetaCubeX/mihomo agar riwayat commit v1.19.29 -> TARGET_VER tersedia untuk 3-way merge
           git clone --depth 1 "${GH}/jhopan/clash-onering.git" clash-onering-kit
@@ -115,11 +123,13 @@ jobs:
           EOF
 
           # 7. Kompilasi Mihomo OneRing v2 (arm64)
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor" -trimpath -ldflags="${LD_FLAGS}" -o "$GITHUB_WORKSPACE/embed/mihomo-onering-arm64" .
+          PKG=$(go list -m)
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
+            -tags "with_gvisor" \
+            -trimpath \
+            -ldflags="-s -w -X '${PKG}/constant.Version=${TARGET_VER}' -X '${PKG}/constant.BuildTime=${BUILD_TIME}'" \
+            -o "$GITHUB_WORKSPACE/embed/mihomo-onering-arm64" .
           cd "$GITHUB_WORKSPACE"
-
-          chmod +x embed/mihomo-ebpf-arm64 embed/mihomo-onering-arm64
-          ls -lh embed/
       
       - name: Build single-binary mihomo-ebpf-onering (linux/arm64)
         run: |
