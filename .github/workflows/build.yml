@@ -45,12 +45,12 @@ jobs:
           cp clash-onering-kit/onering.go mihomo/adapter/outbound/onering.go
           cd mihomo
 
-          # Terapkan patch dengan fuzz/3way agar lolos pergeseran baris di v1.19.35+
+          # Terapkan patch dengan fuzz=3 agar lolos pergeseran baris di v1.19.35+
           if ! git apply --3way --ignore-whitespace ../clash-onering-kit/onering.patch; then
             patch -p1 --fuzz=3 --ignore-whitespace --no-backup-if-mismatch < ../clash-onering-kit/onering.patch || true
           fi
 
-          # Pastikan tidak ada sisa file .rej yang belum masuk
+          # Pindahkan baris ctx tepat SETELAH deklarasi dialFunc := di dalam DialContext
           python3 - << 'EOF'
           fn = "component/dialer/dialer.go"
           lines = open(fn).readlines()
@@ -60,11 +60,11 @@ jobs:
           for ln in lines:
               if ln.startswith("func "):
                   in_ctx_fn = "ctx context.Context" in ln
-              if not in_ctx_fn and "ctx" in ln and ("Context" in ln or "Interface" in ln or "Mark" in ln):
+              if not in_ctx_fn and "ctx" in ln and ("Context" in ln or "Interface" in ln or "Mark" in ln or "dialFunc" in ln):
                   moved.append(ln)
                   continue
               clean.append(ln)
-              if in_ctx_fn and moved and ("applyOptions" in ln or "dialFunc :=" in ln):
+              if in_ctx_fn and moved and "dialFunc :=" in ln:
                   clean.extend(moved)
                   moved = []
           open(fn, "w").writelines(clean)
@@ -75,10 +75,10 @@ jobs:
 
           chmod +x embed/mihomo-ebpf-arm64 embed/mihomo-onering-arm64
           ls -lh embed/
-          
+
       - name: Build single-binary mihomo-ebpf-onering (linux/arm64)
         run: |
-          rm -rf mihomo-ebpf-src clash-onering-kit go.mod go.sum
+          rm -rf mihomo-ebpf-src clash-onering-kit mihomo go.mod go.sum
           go mod init mihomo-ebpf-onering
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o mihomo-ebpf-onering-linux-arm64 .
 
@@ -89,3 +89,4 @@ jobs:
           name: Mihomo-eBPF-Onering (AArch64 Standalone)
           files: mihomo-ebpf-onering-linux-arm64
           make_latest: true
+          overwrite_files: true
