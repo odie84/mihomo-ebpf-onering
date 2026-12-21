@@ -51,23 +51,36 @@ jobs:
           fi
 
           # Pindahkan baris ctx tepat SETELAH deklarasi dialFunc := di dalam DialContext
+          git checkout -- component/dialer/dialer.go
           python3 - << 'EOF'
-          fn = "component/dialer/dialer.go"
-          lines = open(fn).readlines()
-          moved = []
-          clean = []
-          in_ctx_fn = False
-          for ln in lines:
-              if ln.startswith("func "):
-                  in_ctx_fn = ln.startswith("func dialContext(")
-              if not in_ctx_fn and "ctx" in ln and ("Context" in ln or "Interface" in ln or "Mark" in ln or "dialFunc" in ln):
-                  moved.append(ln)
-                  continue
-              clean.append(ln)
-              if in_ctx_fn and moved and "dialFunc :=" in ln:
-                  clean.extend(moved)
-                  moved = []
-          open(fn, "w").writelines(clean)
+          import re
+
+          patch_txt = open("../clash-onering-kit/onering.patch").read()
+          m = re.search(r'diff --git a/component/dialer/dialer\.go b/component/dialer/dialer\.go\n(.*?)(?=\ndiff --git |\Z)', patch_txt, re.S)
+          assert m, "Diff dialer.go tidak ditemukan"
+          diff_block = m.group(1)
+
+          src = open("component/dialer/dialer.go").read()
+          hunks = re.split(r'\n@@ .*? @@.*?\n', diff_block)[1:]
+          for h in hunks:
+              ctx_before = []
+              added = []
+              seen_plus = False
+              for ln in h.splitlines():
+                  if ln.startswith("+") and not ln.startswith("+++"):
+                      added.append(ln[1:])
+                      seen_plus = True
+                  elif ln.startswith(" ") and not seen_plus:
+                      ctx_before.append(ln[1:])
+              anchor = "\n".join(ctx_before[-3:])
+              ins = "\n".join(added)
+              if anchor and anchor in src:
+                  src = src.replace(anchor, anchor + "\n" + ins, 1)
+                  print("Applied dialer hunk after:", repr(ctx_before[-1]))
+              else:
+                  print("WARNING anchor not matched:", repr(anchor))
+
+          open("component/dialer/dialer.go", "w").write(src)
           EOF
 
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor" -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/mihomo-onering-arm64" .
