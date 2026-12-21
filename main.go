@@ -21,10 +21,15 @@ func extractBin(data []byte, name string) (string, error) {
 	dir := "/tmp/.xbox-mh-rt"
 	_ = os.MkdirAll(dir, 0755)
 	p := filepath.Join(dir, name)
+
+	selfInfo, selfErr := os.Stat(os.Args[0])
 	if st, err := os.Stat(p); err == nil && st.Size() == int64(len(data)) {
-		_ = os.Chmod(p, 0755)
-		return p, nil
+		if selfErr != nil || !selfInfo.ModTime().After(st.ModTime()) {
+			_ = os.Chmod(p, 0755)
+			return p, nil
+		}
 	}
+
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, data, 0755); err != nil {
 		return "", err
