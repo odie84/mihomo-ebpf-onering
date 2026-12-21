@@ -30,7 +30,7 @@ jobs:
         with:
           go-version: "stable"
 
-      - name: Build Mihomo eBPF & Porting OneRing v2 (v1.19.29 -> Target)
+      - name: Build jhopan/clash-onering (OneRing v2 + latest Mihomo) & Vstory eBPF
         run: |
           mkdir -p embed
           GH="https://github.com"
