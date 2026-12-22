@@ -146,12 +146,13 @@ jobs:
               count=1
           )
 
-          # 3. Bungkus blok "// handle TLS" pada default transport agar dilewati jika tls: false
-          tls_block_pattern = r'(\t\t// handle TLS\n\t\tc,\s*err\s*=\s*vmess\.StreamTLSConn\([\s\S]*?\n\t\tif\s+err\s*!=\s*nil\s*\{\n\t\t\treturn\s+nil,\s*err\n\t\t\}\n)'
+          # 3. Bungkus blok "// handle TLS" pada default transport dengan indentasi fleksibel
+          tls_block_pattern = r'([ \t]*// handle TLS\n[ \t]*c,\s*err\s*=\s*vmess\.StreamTLSConn\([\s\S]*?\n[ \t]*if\s+err\s*!=\s*nil\s*\{\n[ \t]*return\s+nil,\s*err\n[ \t]*\}\n)'
           def wrap_default_tls(match):
               block = match.group(1)
+              indent = re.match(r'^([ \t]*)', block).group(1)
               indented = "\n".join("\t" + line if line.strip() else line for line in block.strip("\n").splitlines())
-              return f'\t\tif t.option.TLS == nil || *t.option.TLS {{\n{indented}\n\t\t}}\n'
+              return f'{indent}if t.option.TLS == nil || *t.option.TLS {{\n{indented}\n{indent}}}\n'
 
           content, c3 = re.subn(tls_block_pattern, wrap_default_tls, content, count=1)
 
