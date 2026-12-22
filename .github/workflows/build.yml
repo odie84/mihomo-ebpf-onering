@@ -130,7 +130,7 @@ jobs:
           with open(fpath, "r") as f:
               content = f.read()
 
-          # 1. Tambahkan field TLS ke struct TrojanOption (default true jika tidak diisi)
+          # 1. Tambahkan field TLS ke struct TrojanOption
           content, c1 = re.subn(
               r'(type\s+TrojanOption\s+struct\s*\{[^\}]*?Password\s+string\s+`proxy:"password"`)',
               r'\1\n\tTLS      *bool  `proxy:"tls,omitempty"`',
@@ -138,23 +138,27 @@ jobs:
               count=1
           )
 
-          # 2. Bungkus pemanggilan tls.StreamConn agar hanya aktif jika TLS != false
-          tls_call_pattern = r'(\bconn,\s*err\s*=\s*tls\.StreamConn\([^\n]+\n(?:\s*if\s+err\s*!=\s*nil\s*\{[^\}]+\}\n)?)'
+          # 2. Deteksi fleksibel pemanggilan TLS (StreamConn / NewTLS / tlsConfig) di dalam DialContext
+          tls_call_pattern = r'(\n\t(?:conn|c),\s*err\s*:?=\s*[a-zA-Z0-9_.]*StreamConn\([^\n]+\n\tif\s+err\s*!=\s*nil\s*\{\n\t\treturn\s+nil,\s*err\n\t\}\n)'
           def wrap_tls(match):
               block = match.group(1)
-              indented = "\n".join("\t" + line if line.strip() else line for line in block.splitlines())
-              return f'\tif option.TLS == nil || *option.TLS {{\n{indented}\n\t}}\n'
+              indented = "\n".join("\t" + line if line.strip() else line for line in block.strip("\n").splitlines())
+              return f'\n\tif t.option.TLS == nil || *t.option.TLS {{\n{indented}\n\t}}\n'
 
           content, c2 = re.subn(tls_call_pattern, wrap_tls, content, count=1)
 
           if c1 != 1 or c2 != 1:
+              print("=== DEBUG ISI TROJAN.GO (BAGIAN DIAL / TLS) ===")
+              for i, line in enumerate(content.splitlines(), 1):
+                  if any(k in line.lower() for k in ["tls", "streamconn", "dialcontext", "trojan.new"]):
+                      print(f"{i}: {line}")
               raise RuntimeError(f"Patch trojan.go gagal diterapkan (c1={c1}, c2={c2})")
 
           with open(fpath, "w") as f:
               f.write(content)
           print("Berhasil patch trojan.go untuk dukungan Non-TLS!")
           EOF
-
+          
           # 7. Kompilasi Mihomo OneRing v2 (arm64)
           PKG=$(go list -m)
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
