@@ -138,25 +138,29 @@ jobs:
               count=1
           )
 
-          # 2. Deteksi fleksibel pemanggilan TLS (StreamConn / NewTLS / tlsConfig) di dalam DialContext
-          tls_call_pattern = r'(\n\t(?:conn|c),\s*err\s*:?=\s*[a-zA-Z0-9_.]*StreamConn\([^\n]+\n\tif\s+err\s*!=\s*nil\s*\{\n\t\treturn\s+nil,\s*err\n\t\}\n)'
-          def wrap_tls(match):
+          # 2. Ubah wsOpts.TLS = true agar mengikuti nilai option.TLS (default true)
+          content, c2 = re.subn(
+              r'\bwsOpts\.TLS\s*=\s*true\b',
+              r'wsOpts.TLS = t.option.TLS == nil || *t.option.TLS',
+              content,
+              count=1
+          )
+
+          # 3. Bungkus blok "// handle TLS" pada default transport agar dilewati jika tls: false
+          tls_block_pattern = r'(\t\t// handle TLS\n\t\tc,\s*err\s*=\s*vmess\.StreamTLSConn\([\s\S]*?\n\t\tif\s+err\s*!=\s*nil\s*\{\n\t\t\treturn\s+nil,\s*err\n\t\t\}\n)'
+          def wrap_default_tls(match):
               block = match.group(1)
               indented = "\n".join("\t" + line if line.strip() else line for line in block.strip("\n").splitlines())
-              return f'\n\tif t.option.TLS == nil || *t.option.TLS {{\n{indented}\n\t}}\n'
+              return f'\t\tif t.option.TLS == nil || *t.option.TLS {{\n{indented}\n\t\t}}\n'
 
-          content, c2 = re.subn(tls_call_pattern, wrap_tls, content, count=1)
+          content, c3 = re.subn(tls_block_pattern, wrap_default_tls, content, count=1)
 
-          if c1 != 1 or c2 != 1:
-              print("=== DEBUG ISI TROJAN.GO (BAGIAN DIAL / TLS) ===")
-              for i, line in enumerate(content.splitlines(), 1):
-                  if any(k in line.lower() for k in ["tls", "streamconn", "dialcontext", "trojan.new"]):
-                      print(f"{i}: {line}")
-              raise RuntimeError(f"Patch trojan.go gagal diterapkan (c1={c1}, c2={c2})")
+          if c1 != 1 or c2 != 1 or c3 != 1:
+              raise RuntimeError(f"Patch trojan.go gagal diterapkan (c1={c1}, c2={c2}, c3={c3})")
 
           with open(fpath, "w") as f:
               f.write(content)
-          print("Berhasil patch trojan.go untuk dukungan Non-TLS!")
+          print("Berhasil patch trojan.go (WS/HTTP-Upgrade & TCP Non-TLS)!")
           EOF
           
           # 7. Kompilasi Mihomo OneRing v2 (arm64)
