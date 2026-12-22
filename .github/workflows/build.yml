@@ -122,6 +122,39 @@ jobs:
           open(fpath, "w").write(new_content)
           EOF
 
+          # 6.5. Patch Trojan agar mendukung Non-TLS (tls: false)
+          python3 - << 'EOF'
+          import re
+
+          fpath = "adapter/outbound/trojan.go"
+          with open(fpath, "r") as f:
+              content = f.read()
+
+          # 1. Tambahkan field TLS ke struct TrojanOption (default true jika tidak diisi)
+          content, c1 = re.subn(
+              r'(type\s+TrojanOption\s+struct\s*\{[^\}]*?Password\s+string\s+`proxy:"password"`)',
+              r'\1\n\tTLS      *bool  `proxy:"tls,omitempty"`',
+              content,
+              count=1
+          )
+
+          # 2. Bungkus pemanggilan tls.StreamConn agar hanya aktif jika TLS != false
+          tls_call_pattern = r'(\bconn,\s*err\s*=\s*tls\.StreamConn\([^\n]+\n(?:\s*if\s+err\s*!=\s*nil\s*\{[^\}]+\}\n)?)'
+          def wrap_tls(match):
+              block = match.group(1)
+              indented = "\n".join("\t" + line if line.strip() else line for line in block.splitlines())
+              return f'\tif option.TLS == nil || *option.TLS {{\n{indented}\n\t}}\n'
+
+          content, c2 = re.subn(tls_call_pattern, wrap_tls, content, count=1)
+
+          if c1 != 1 or c2 != 1:
+              raise RuntimeError(f"Patch trojan.go gagal diterapkan (c1={c1}, c2={c2})")
+
+          with open(fpath, "w") as f:
+              f.write(content)
+          print("Berhasil patch trojan.go untuk dukungan Non-TLS!")
+          EOF
+
           # 7. Kompilasi Mihomo OneRing v2 (arm64)
           PKG=$(go list -m)
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
