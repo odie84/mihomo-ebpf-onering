@@ -102,15 +102,14 @@ func prepareMihomoConfigWithXhttp(origYamlPath string) (string, string) {
 				"serverName":  sni,
 				"fingerprint": fp,
 			}
-			if sc, ok := pm["skip-cert-verify"].(bool); ok && sc && server != "" {
-				tlsCfg["verifyPeerCertByName"] = server
+			if sni != "" {
+				tlsCfg["verifyPeerCertByName"] = sni
 			}
 			streamSettings["security"] = "tls"
 			streamSettings["tlsSettings"] = tlsCfg
 		} else {
 			streamSettings["security"] = "none"
 		}
-
 		xrayInbounds = append(xrayInbounds, map[string]any{
 			"tag":      inTag,
 			"listen":   "127.0.0.1",
