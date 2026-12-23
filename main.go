@@ -92,6 +92,7 @@ func main() {
 				cleanArgs[cfgArgIdx] = rtYaml
 			}
 			if xrJson != "" {
+				_ = exec.Command("pkill", "-9", "-f", "xray-xhttp-helper").Run()
 				if xrBin, err := extractBin(xrayXhttpBin, "xray-xhttp-helper"); err == nil {
 					xrayCmd = exec.Command(xrBin, "run", "-c", xrJson)
 					xrayCmd.Stdout = os.Stdout
