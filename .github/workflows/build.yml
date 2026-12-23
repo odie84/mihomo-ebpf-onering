@@ -154,7 +154,7 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/xray-xhttp-arm64" ./main
           cd "$GITHUB_WORKSPACE"
 
-            - name: Build unified mihomo-ebpf-onering (linux/arm64)
+      - name: Build unified mihomo-ebpf-onering (linux/arm64)
         run: |
           rm -rf clash-onering-kit mihomo xray-src go.mod go.sum
           go mod init mihomo-ebpf-onering
