@@ -14,8 +14,8 @@ import (
 //go:embed embed/mihomo-onering-arm64
 var mihomoOneringBin []byte
 
-//go:embed embed/mihomo-ebpf-arm64
-var mihomoEbpfBin []byte
+//go:embed embed/xray-xhttp-arm64
+var xrayXhttpBin []byte
 
 func extractBin(data []byte, name string) (string, error) {
 	dir := "/tmp/.xbox-mh-rt"
@@ -40,44 +40,90 @@ func extractBin(data []byte, name string) (string, error) {
 	return p, nil
 }
 
-func main() {
-	invoked := filepath.Base(os.Args[0])
-	useEbpf := invoked == "mihomo-ebpf" && !strings.Contains(invoked, "onering")
+func detectLanBridge() string {
+	raw, err := os.ReadFile("/etc/xbox/setting.ini")
+	if err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "lan_bridge=") {
+				val := strings.Trim(strings.TrimPrefix(line, "lan_bridge="), `"' `)
+				if val != "" {
+					return val
+				}
+			}
+		}
+	}
+	return "br-lan"
+}
 
-	var childArgs []string
-	for _, arg := range os.Args[1:] {
-		switch arg {
-		case "--ebpf":
-			useEbpf = true
-		case "--onering":
-			useEbpf = false
-		default:
-			childArgs = append(childArgs, arg)
+func main() {
+	var cleanArgs []string
+	var cfgFilePath string
+	cfgArgIdx := -1
+
+	for i := 1; i < len(os.Args); i++ {
+		arg := os.Args[i]
+		if arg == "--ebpf" || arg == "--onering" {
+			continue
+		}
+		cleanArgs = append(cleanArgs, arg)
+		if arg == "-f" && i+1 < len(os.Args) {
+			cfgFilePath = os.Args[i+1]
+			cfgArgIdx = len(cleanArgs)
 		}
 	}
 
-	var (
-		targetBin string
-		err       error
-	)
-	if useEbpf {
-		targetBin, err = extractBin(mihomoEbpfBin, "mihomo-ebpf-core")
-	} else {
-		targetBin, err = extractBin(mihomoOneringBin, "mihomo-onering-core")
+	isTestMode := false
+	for _, a := range cleanArgs {
+		if a == "-t" {
+			isTestMode = true
+			break
+		}
 	}
+
+	var xrayCmd *exec.Cmd
+	if !isTestMode {
+		_ = startNativeEbpf(detectLanBridge(), 9898, 1053)
+		defer stopNativeEbpf()
+
+		if cfgFilePath != "" {
+			rtYaml, xrJson := prepareMihomoConfigWithXhttp(cfgFilePath)
+			if rtYaml != cfgFilePath && cfgArgIdx > 0 && cfgArgIdx < len(cleanArgs) {
+				cleanArgs[cfgArgIdx] = rtYaml
+			}
+			if xrJson != "" {
+				if xrBin, err := extractBin(xrayXhttpBin, "xray-xhttp-helper"); err == nil {
+					xrayCmd = exec.Command(xrBin, "run", "-c", xrJson)
+					xrayCmd.Stdout = os.Stdout
+					xrayCmd.Stderr = os.Stderr
+					if xrayCmd.Start() == nil && xrayCmd.Process != nil {
+						registerBypassPid(xrayCmd.Process.Pid)
+					}
+				}
+			}
+		}
+	}
+
+	mhBin, err := extractBin(mihomoOneringBin, "mihomo-onering-core")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "extract mihomo core:", err)
 		os.Exit(1)
 	}
 
-	cmd := exec.Command(targetBin, childArgs...)
+	cmd := exec.Command(mhBin, cleanArgs...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if xrayCmd != nil && xrayCmd.Process != nil {
+			_ = xrayCmd.Process.Kill()
+		}
 		os.Exit(1)
+	}
+	if cmd.Process != nil {
+		registerBypassPid(cmd.Process.Pid)
 	}
 
 	sigCh := make(chan os.Signal, 2)
@@ -87,10 +133,18 @@ func main() {
 			if cmd.Process != nil {
 				_ = cmd.Process.Signal(sig)
 			}
+			if xrayCmd != nil && xrayCmd.Process != nil {
+				_ = xrayCmd.Process.Signal(sig)
+			}
 		}
 	}()
 
-	if err := cmd.Wait(); err != nil {
+	err = cmd.Wait()
+	if xrayCmd != nil && xrayCmd.Process != nil {
+		_ = xrayCmd.Process.Kill()
+		_ = xrayCmd.Wait()
+	}
+	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			os.Exit(ee.ExitCode())
 		}
