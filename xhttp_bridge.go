@@ -69,10 +69,6 @@ func prepareMihomoConfigWithXhttp(origYamlPath string) (string, string) {
 		if tVal, ok := pm["tls"].(bool); ok {
 			tlsEnabled = tVal
 		}
-		skipCert := false
-		if sc, ok := pm["skip-cert-verify"].(bool); ok {
-			skipCert = sc
-		}
 		fp, _ := pm["client-fingerprint"].(string)
 		if fp == "" {
 			fp = "chrome"
@@ -102,10 +98,9 @@ func prepareMihomoConfigWithXhttp(origYamlPath string) (string, string) {
 			},
 		}
 		if tlsEnabled {
-			streamSettings["security"] = "tls"
-			streamSettings["tlsSettings"] = map[string]any{
-				"serverName":    sni,
-				"fingerprint":   fp,
+			tlsCfg := map[string]any{
+				"serverName":  sni,
+				"fingerprint": fp,
 			}
 			if sc, ok := pm["skip-cert-verify"].(bool); ok && sc && server != "" {
 				tlsCfg["verifyPeerCertByName"] = server
@@ -140,7 +135,6 @@ func prepareMihomoConfigWithXhttp(origYamlPath string) (string, string) {
 			"outboundTag": outTag,
 		})
 
-		// Ubah proxy XHTTP di Mihomo runtime menjadi SOCKS5 lokal ke Xray helper
 		name, _ := pm["name"].(string)
 		proxies[i] = map[string]any{
 			"name":   name,
@@ -158,7 +152,6 @@ func prepareMihomoConfigWithXhttp(origYamlPath string) (string, string) {
 	rtDir := "/tmp/.xbox-mh-rt"
 	_ = os.MkdirAll(rtDir, 0755)
 
-	// Perbaiki juga override-destination: true pada sniffer saat redir-host
 	if sniffer, ok := doc["sniffer"].(map[string]any); ok {
 		sniffer["override-destination"] = true
 	}
