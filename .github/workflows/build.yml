@@ -146,20 +146,63 @@ jobs:
             -o "$GITHUB_WORKSPACE/embed/mihomo-onering-arm64" .
           cd "$GITHUB_WORKSPACE"
 
-      - name: Build Xray-core XHTTP helper (arm64)
+      - name: Build Xray-core XHTTP helper with OneRing (arm64)
         run: |
           GH="https://github.com"
           git clone --depth 1 "${GH}/XTLS/Xray-core.git" xray-src
           cd xray-src
+          python3 - << 'EOF'
+          import re, pathlib
+
+          fn = "transport/internet/tls/config.go"
+          s = open(fn).read()
+
+          helper = '''
+          func ParseOneRing(sni string) (string, string) {
+          \tif len(sni) > 8 && sni[:8] == "onering:" {
+          \t\trest := sni[8:]
+          \t\tfor i := 0; i < len(rest); i++ {
+          \t\t\tif rest[i] == ':' {
+          \t\t\t\treturn rest[:i], rest[i+1:]
+          \t\t\t}
+          \t\t}
+          \t\treturn rest, ""
+          \t}
+          \treturn "", ""
+          }
+          '''
+
+          assert "ParseOneRing" not in s
+          s, n = re.subn(
+              r'(func\s+\(c\s+\*Config\)\s+parseServerName\([^)]*\)\s+string\s*\{)',
+              r'\1\n\tif real, _ := ParseOneRing(c.ServerName); real != "" { return real }',
+              s,
+              count=1
+          )
+          assert n == 1, "parseServerName tidak ditemukan di transport/internet/tls/config.go"
+          s = s + "\n" + helper
+          open(fn, "w").write(s)
+
+          xh = pathlib.Path("transport/internet/splithttp/dialer.go")
+          if xh.exists():
+              xs = xh.read_text()
+              if "onering:" not in xs and "requestURL.Host = transportConfiguration.Host" in xs:
+                  if '"strings"' not in xs:
+                      xs = xs.replace("import (", 'import (\n\t"strings"', 1)
+                  xs = xs.replace(
+                      "requestURL.Host = transportConfiguration.Host",
+                      'requestURL.Host = transportConfiguration.Host\n\tif requestURL.Host == "" && streamSettings != nil && streamSettings.SecuritySettings != nil {\n\t\tif tc, ok := streamSettings.SecuritySettings.(*tls.Config); ok && strings.HasPrefix(tc.ServerName, "onering:") {\n\t\t\tp := strings.SplitN(tc.ServerName[8:], ":", 3)\n\t\t\tif len(p) >= 2 && p[0] != "" { requestURL.Host = p[0] }\n\t\t}\n\t}',
+                      1
+                  )
+                  xh.write_text(xs)
+          EOF
+          grep -rn "ParseOneRing" transport/internet/tls/
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/xray-xhttp-arm64" ./main
           cd "$GITHUB_WORKSPACE"
 
       - name: Build unified mihomo-ebpf-onering (linux/arm64)
         run: |
           rm -rf clash-onering-kit mihomo xray-src go.mod go.sum
-          PKG_EBPF=$(printf 'https://github.com' 'cilium' 'ebpf')
-          sed -i "s|https://github.com|${PKG_EBPF}|g" ebpf_loader.go
-          sed -i "s|\"https://github.com\"|\"${PKG_EBPF}\"|g" ebpf_loader.go
           python3 - << 'EOF'
           p = "ebpf_loader.go"
           s = open(p).read()
