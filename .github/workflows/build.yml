@@ -148,7 +148,8 @@ jobs:
 
       - name: Build Xray-core XHTTP helper (arm64)
         run: |
-          git clone --depth 1 https://github.com xray-src
+          GH="https://github.com"
+          git clone --depth 1 "${GH}/XTLS/Xray-core.git" xray-src
           cd xray-src
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/xray-xhttp-arm64" ./main
           cd "$GITHUB_WORKSPACE"
