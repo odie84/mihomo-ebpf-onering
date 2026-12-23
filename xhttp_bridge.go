@@ -97,19 +97,28 @@ func prepareMihomoConfigWithXhttp(origYamlPath string) (string, string) {
 				"mark": 666,
 			},
 		}
+	
 		if tlsEnabled {
-			tlsCfg := map[string]any{
-				"serverName":  sni,
-				"fingerprint": fp,
-			}
-			if sni != "" {
-				tlsCfg["verifyPeerCertByName"] = sni
-			}
-			streamSettings["security"] = "tls"
-			streamSettings["tlsSettings"] = tlsCfg
-		} else {
-			streamSettings["security"] = "none"
-		}
+ 			certHost := sni
+ 			if strings.HasPrefix(strings.ToLower(sni), "onering:") {
+ 				parts := strings.Split(sni, ":")
+ 				if len(parts) >= 2 && parts[1] != "" {
+ 					certHost = parts[1]
+ 				}
+ 			}
+ 			tlsCfg := map[string]any{
+ 				"serverName":  sni,
+ 				"fingerprint": fp,
+ 			}
+ 			if certHost != "" {
+ 				tlsCfg["verifyPeerCertByName"] = certHost
+ 			}
+ 			streamSettings["security"] = "tls"
+ 			streamSettings["tlsSettings"] = tlsCfg
+ 		} else {
+ 			streamSettings["security"] = "none"
+ 		}
+
 		xrayInbounds = append(xrayInbounds, map[string]any{
 			"tag":      inTag,
 			"listen":   "127.0.0.1",
