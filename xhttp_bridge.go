@@ -105,7 +105,6 @@ func prepareMihomoConfigWithXhttp(origYamlPath string) (string, string) {
 			streamSettings["security"] = "tls"
 			streamSettings["tlsSettings"] = map[string]any{
 				"serverName":    sni,
-				"allowInsecure": skipCert,
 				"fingerprint":   fp,
 			}
 		} else {
