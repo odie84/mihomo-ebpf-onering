@@ -157,6 +157,18 @@ jobs:
       - name: Build unified mihomo-ebpf-onering (linux/arm64)
         run: |
           rm -rf clash-onering-kit mihomo xray-src go.mod go.sum
+          PKG_EBPF=$(printf 'https://github.com' 'cilium' 'ebpf')
+          sed -i "s|https://github.com|${PKG_EBPF}|g" ebpf_loader.go
+          sed -i "s|\"https://github.com\"|\"${PKG_EBPF}\"|g" ebpf_loader.go
+          python3 - << 'EOF'
+          p = "ebpf_loader.go"
+          s = open(p).read()
+          base = "github" + ".com/cilium/ebpf"
+          s = s.replace('"https://' + 'github.com"', '"' + base + '"', 1)
+          s = s.replace('"https://' + 'github.com"', '"' + base + '/link"', 1)
+          s = s.replace('"https://' + 'github.com"', '"' + base + '/rlimit"', 1)
+          open(p, "w").write(s)
+          EOF
           go mod init mihomo-ebpf-onering
           go mod tidy
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o mihomo-ebpf-onering-linux-arm64 .
