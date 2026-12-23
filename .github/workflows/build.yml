@@ -19,68 +19,53 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/checkout@v4
-        with:
-          repository: Vstory/mihomo
-          ref: mishka-ebpf
-          path: mihomo-ebpf-src
-          clean: false
-
       - uses: actions/setup-go@v5
         with:
           go-version: "stable"
 
-      - name: Build jhopan/clash-onering (OneRing v2 + latest Mihomo) & Vstory eBPF
+      - name: Install eBPF build tools (clang & libbpf)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev gcc-multilib
+
+      - name: Compile native eBPF object
+        run: |
+          mkdir -p ebpf
+          clang -O2 -g -target bpf -D__TARGET_ARCH_arm64 \
+            -I/usr/include -I/usr/include/aarch64-linux-gnu \
+            -c ebpf/tproxy_redir.bpf.c -o ebpf/tproxy_redir.bpf.o
+
+      - name: Build Mihomo OneRing v2 + Trojan Non-TLS (arm64)
         run: |
           mkdir -p embed
           GH="https://github.com"
 
-          # 1. Tentukan versi target lebih dulu (input manual atau otomatis tag terbaru MetaCubeX/mihomo)
           TARGET_VER="${{ github.event.inputs.ver }}"
           if [ -z "$TARGET_VER" ]; then
             TARGET_VER=$(git ls-remote --tags --sort=-v:refname "${GH}/MetaCubeX/mihomo.git" 'v*' | head -n1 | sed 's|.*/||; s/\^{}//')
           fi
           [ -z "$TARGET_VER" ] && TARGET_VER="v1.19.35"
           BUILD_TIME=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-          echo "MH_VER=${TARGET_VER}" >> $GITHUB_ENV
-          echo "RELEASE_TAG=${TARGET_VER}-ebpf-onering" >> $GITHUB_ENV
+          echo "RELEASE_TAG=${TARGET_VER}-ebpf-onering-xhttp" >> $GITHUB_ENV
 
-          LD_FLAGS="-s -w -X https://github.com{TARGET_VER} -X https://github.com{BUILD_TIME}"
-
-          # 2. Bangun Mihomo eBPF (Vstory/mihomo mishka-ebpf)
-          (
-            cd mihomo-ebpf-src
-            PKG=$(go list -m)
-            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
-              -tags "with_gvisor with_ebpf" \
-              -trimpath \
-              -ldflags="-s -w -X '${PKG}/constant.Version=${TARGET_VER}' -X '${PKG}/constant.BuildTime=${BUILD_TIME}'" \
-              -o "$GITHUB_WORKSPACE/embed/mihomo-ebpf-arm64" .
-          )
-
-          # 3. Clone penuh MetaCubeX/mihomo agar riwayat commit v1.19.29 -> TARGET_VER tersedia untuk 3-way merge
           git clone --depth 1 "${GH}/jhopan/clash-onering.git" clash-onering-kit
           git clone "${GH}/MetaCubeX/mihomo.git" mihomo
           cd mihomo
           git config user.name "OneRing Builder"
           git config user.email "builder@local"
 
-          # 4. Terapkan patch pada base asli v1.19.29
           git checkout -b onering-port v1.19.29
           cp ../clash-onering-kit/onering.go adapter/outbound/onering.go
           git apply ../clash-onering-kit/onering.patch
           git add .
           git commit -m "Apply OneRing v2 patch on v1.19.29"
 
-          # 5. Merge ke target versi dan selesaikan konflik adapter/outbound/vless.go
           if ! git merge --no-edit "$TARGET_VER"; then
             python3 - << 'EOF'
           import re
-
           fpath = "adapter/outbound/vless.go"
           with open(fpath, "r") as f:
               content = f.read()
-
           conflict_pattern = (
               r'<<<<<<< HEAD\n'
               r'(\s*\} else \{\n'
@@ -91,11 +76,9 @@ jobs:
               r'\s*\}\n)'
               r'>>>>>>> [^\n]+\n'
           )
-
           new_content, count = re.subn(conflict_pattern, r'\2\1', content)
           if count != 1:
-              raise RuntimeError(f"Pola konflik vless.go tidak cocok persis (count={count})")
-
+              raise RuntimeError(f"Pola konflik vless.go tidak cocok (count={count})")
           with open(fpath, "w") as f:
               f.write(new_content)
           EOF
@@ -103,65 +86,45 @@ jobs:
             git commit --no-edit
           fi
 
-          # 6. Perbaiki variabel ctx di component/dialer/dialer.go pada v1.19.35+
           python3 - << 'EOF'
           import re
-
           fpath = "component/dialer/dialer.go"
           lines = open(fpath).readlines()
           content = "".join(lines)
-          new_content = re.sub(
-              r'func\s*\(\s*_\s+context\.Context\b',
-              'func(ctx context.Context',
-              content
-          )
+          new_content = re.sub(r'func\s*\(\s*_\s+context\.Context\b', 'func(ctx context.Context', content)
           if new_content == content and len(lines) > 106:
               lines[106] = lines[106].replace("ctx", "context.Background()")
               new_content = "".join(lines)
-
           open(fpath, "w").write(new_content)
           EOF
 
-          # 6.5. Patch Trojan agar mendukung Non-TLS (tls: false)
           python3 - << 'EOF'
           import re
-
           fpath = "adapter/outbound/trojan.go"
           with open(fpath, "r") as f:
               content = f.read()
-
-          # 1. Tambahkan field TLS ke struct TrojanOption
           content, c1 = re.subn(
               r'(type\s+TrojanOption\s+struct\s*\{[^\}]*?Password\s+string\s+`proxy:"password"`)',
               r'\1\n\tTLS      *bool  `proxy:"tls,omitempty"`',
-              content,
-              count=1
+              content, count=1
           )
-
-          # 2. Ubah wsOpts.TLS = true agar mengikuti nilai option.TLS (default true)
           content, c2 = re.subn(
               r'\bwsOpts\.TLS\s*=\s*true\b',
               r'wsOpts.TLS = t.option.TLS == nil || *t.option.TLS',
-              content,
-              count=1
+              content, count=1
           )
-
-          # 3. Bungkus blok "// handle TLS" pada default transport secara presisi
           lines = content.splitlines(keepends=True)
           c3 = 0
           for idx, line in enumerate(lines):
               if "// handle TLS" in line:
                   indent = re.match(r'^([ \t]*)', line).group(1)
-                  # Cari batas akhir blok case default sebelum "return t.streamConnContext"
                   end_idx = idx + 1
                   while end_idx < len(lines) and "return t.streamConnContext" not in lines[end_idx]:
                       end_idx += 1
-                  # Mundur ke baris penutup switch '}' tepat sebelum return
                   while end_idx > idx and lines[end_idx - 1].strip() == "":
                       end_idx -= 1
                   if end_idx > idx and lines[end_idx - 1].strip() == "}":
                       end_idx -= 1
-                  
                   wrapped = [f"{indent}if t.option.TLS == nil || *t.option.TLS {{\n"]
                   for k in range(idx, end_idx):
                       wrapped.append("\t" + lines[k] if lines[k].strip() else lines[k])
@@ -169,16 +132,12 @@ jobs:
                   lines[idx:end_idx] = wrapped
                   c3 = 1
                   break
-
           if c1 != 1 or c2 != 1 or c3 != 1:
-              raise RuntimeError(f"Patch trojan.go gagal diterapkan (c1={c1}, c2={c2}, c3={c3})")
-
+              raise RuntimeError(f"Patch trojan.go gagal (c1={c1}, c2={c2}, c3={c3})")
           with open(fpath, "w") as f:
               f.writelines(lines)
-          print("Berhasil patch trojan.go (WS/HTTP-Upgrade & TCP Non-TLS)!")
           EOF
-          
-          # 7. Kompilasi Mihomo OneRing v2 (arm64)
+
           PKG=$(go list -m)
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
             -tags "with_gvisor" \
@@ -186,18 +145,28 @@ jobs:
             -ldflags="-s -w -X '${PKG}/constant.Version=${TARGET_VER}' -X '${PKG}/constant.BuildTime=${BUILD_TIME}'" \
             -o "$GITHUB_WORKSPACE/embed/mihomo-onering-arm64" .
           cd "$GITHUB_WORKSPACE"
-      
-      - name: Build single-binary mihomo-ebpf-onering (linux/arm64)
+
+      - name: Build Xray-core XHTTP helper (arm64)
         run: |
-          rm -rf mihomo-ebpf-src clash-onering-kit mihomo go.mod go.sum
+          git clone --depth 1 https://github.com xray-src
+          cd xray-src
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/embed/xray-xhttp-arm64" ./main
+          cd "$GITHUB_WORKSPACE"
+
+      - name: Build unified mihomo-ebpf-onering (linux/arm64)
+        run: |
+          rm -rf clash-onering-kit mihomo xray-src go.mod go.sum
           go mod init mihomo-ebpf-onering
+          go get https://github.com
+          go get gopkg.in/yaml.v3@v3.0.1
+          go mod tidy
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o mihomo-ebpf-onering-linux-arm64 .
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Mihomo-eBPF-Onering (AArch64 Standalone)
+          name: Mihomo-eBPF-Onering-XHTTP (AArch64 Unified)
           files: mihomo-ebpf-onering-linux-arm64
           make_latest: true
           overwrite_files: true
