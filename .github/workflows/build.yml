@@ -33,7 +33,7 @@ jobs:
           GH_BASE="https://github.com"
           git clone --depth 1 "${GH_BASE}/jhopan/clash-onering.git" onering-kit
           cd onering-kit
-          bash apply.sh --ver v1.19.29
+          bash apply.sh v1.19.29
           mv mihomo ../mihomo-upstream
 
       - name: Compile eBPF & Merge XHTTP + eBPF
