@@ -1,0 +1,247 @@
+package xhttp
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	stdlibtls "crypto/tls"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/net/http2"
+)
+
+type Config struct {
+	Host    string
+	Path    string
+	Mode    string
+	Headers map[string]string
+	TLS     bool
+}
+
+type Transport struct {
+	ctx     context.Context
+	dialFn  func(ctx context.Context) (net.Conn, error)
+	cfg     *Config
+	clients []*http.Client
+	rr      atomic.Uint64
+}
+
+func newSessionID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	s := hex.EncodeToString(b[:])
+	return s[0:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:32]
+}
+
+func NewTransport(ctx context.Context, dialFn func(ctx context.Context) (net.Conn, error), cfg *Config) *Transport {
+	if cfg.Path == "" {
+		cfg.Path = "/"
+	} else if !strings.HasPrefix(cfg.Path, "/") {
+		cfg.Path = "/" + cfg.Path
+	}
+	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
+	if mode == "" || mode == "auto" {
+		mode = "packet-up"
+	}
+	cfg.Mode = mode
+
+	poolSize := 1
+	if cfg.TLS {
+		poolSize = 4
+	}
+	clients := make([]*http.Client, poolSize)
+	for i := 0; i < poolSize; i++ {
+		var rt http.RoundTripper
+		if cfg.TLS {
+			rt = &http2.Transport{
+				ReadIdleTimeout: 15 * time.Second,
+				PingTimeout:     10 * time.Second,
+				DialTLSContext: func(c context.Context, _, _ string, _ *stdlibtls.Config) (net.Conn, error) {
+					return dialFn(c)
+				},
+			}
+		} else {
+			rt = &http.Transport{
+				MaxIdleConnsPerHost: 16,
+				IdleConnTimeout:     60 * time.Second,
+				DialContext: func(c context.Context, _, _ string) (net.Conn, error) {
+					return dialFn(c)
+				},
+			}
+		}
+		clients[i] = &http.Client{Transport: rt}
+	}
+	return &Transport{ctx: ctx, dialFn: dialFn, cfg: cfg, clients: clients}
+}
+
+func (t *Transport) pickClient() *http.Client {
+	if len(t.clients) == 1 {
+		return t.clients[0]
+	}
+	return t.clients[t.rr.Add(1)%uint64(len(t.clients))]
+}
+
+func applyHeaders(req *http.Request, cfg *Config) {
+	var rb [1]byte
+	_, _ = rand.Read(rb[:])
+	pad := strings.Repeat("X", 100+int(rb[0])%150)
+
+	q := req.URL.Query()
+	q.Set("x_padding", pad)
+	req.URL.RawQuery = q.Encode()
+
+	req.Host = cfg.Host
+	for k, v := range cfg.Headers {
+		req.Header.Set(k, v)
+	}
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	}
+	req.Header.Set("Referer", req.URL.String())
+}
+
+func (t *Transport) Dial(ctx context.Context) (net.Conn, error) {
+	scheme := "http"
+	if t.cfg.TLS {
+		scheme = "https"
+	}
+	basePath := strings.TrimRight(t.cfg.Path, "/")
+	hc := t.pickClient()
+
+	if t.cfg.Mode == "stream-one" {
+		pr, pw := io.Pipe()
+		req, err := http.NewRequestWithContext(t.ctx, http.MethodPost, scheme+"://"+t.cfg.Host+t.cfg.Path, pr)
+		if err != nil {
+			_ = pr.Close()
+			_ = pw.Close()
+			return nil, err
+		}
+		applyHeaders(req, t.cfg)
+		respCh := make(chan *http.Response, 1)
+		errCh := make(chan error, 1)
+		go func() {
+			resp, doErr := hc.Do(req)
+			if doErr != nil {
+				errCh <- doErr
+				return
+			}
+			respCh <- resp
+		}()
+		return &streamConn{writer: pw, respCh: respCh, errCh: errCh}, nil
+	}
+
+	sid := newSessionID()
+	sessURL := fmt.Sprintf("%s://%s%s/%s", scheme, t.cfg.Host, basePath, sid)
+	getReq, err := http.NewRequestWithContext(t.ctx, http.MethodGet, sessURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	applyHeaders(getReq, t.cfg)
+	getResp, err := hc.Do(getReq)
+	if err != nil {
+		return nil, err
+	}
+	if getResp.StatusCode >= 400 {
+		_ = getResp.Body.Close()
+		return nil, fmt.Errorf("xhttp downlink HTTP %d", getResp.StatusCode)
+	}
+
+	return &packetConn{ctx: t.ctx, hc: hc, cfg: t.cfg, upBase: sessURL, reader: getResp.Body}, nil
+}
+
+type packetConn struct {
+	ctx    context.Context
+	hc     *http.Client
+	cfg    *Config
+	upBase string
+	reader io.ReadCloser
+	seq    uint64
+	mu     sync.Mutex
+}
+
+func (x *packetConn) Read(p []byte) (int, error) {
+	n, err := x.reader.Read(p)
+	if err != nil && strings.Contains(err.Error(), "response body closed") {
+		return n, io.EOF
+	}
+	return n, err
+}
+
+func (x *packetConn) Write(p []byte) (int, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	upURL := fmt.Sprintf("%s/%d", x.upBase, x.seq)
+	x.seq++
+	req, err := http.NewRequestWithContext(x.ctx, http.MethodPost, upURL, bytes.NewReader(p))
+	if err != nil {
+		return 0, err
+	}
+	applyHeaders(req, x.cfg)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := x.hc.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return 0, fmt.Errorf("xhttp uplink HTTP %d", resp.StatusCode)
+	}
+	return len(p), nil
+}
+
+func (x *packetConn) Close() error                       { return x.reader.Close() }
+func (x *packetConn) LocalAddr() net.Addr                { return &net.TCPAddr{} }
+func (x *packetConn) RemoteAddr() net.Addr               { return &net.TCPAddr{} }
+func (x *packetConn) SetDeadline(_ time.Time) error      { return nil }
+func (x *packetConn) SetReadDeadline(_ time.Time) error  { return nil }
+func (x *packetConn) SetWriteDeadline(_ time.Time) error { return nil }
+
+type streamConn struct {
+	writer  *io.PipeWriter
+	respCh  chan *http.Response
+	errCh   chan error
+	once    sync.Once
+	reader  io.ReadCloser
+	initErr error
+}
+
+func (x *streamConn) ensureReader() error {
+	x.once.Do(func() {
+		select {
+		case resp := <-x.respCh:
+			x.reader = resp.Body
+		case err := <-x.errCh:
+			x.initErr = err
+		}
+	})
+	return x.initErr
+}
+
+func (x *streamConn) Read(p []byte) (int, error) {
+	if err := x.ensureReader(); err != nil {
+		return 0, err
+	}
+	n, err := x.reader.Read(p)
+	if err != nil && strings.Contains(err.Error(), "response body closed") {
+		return n, io.EOF
+	}
+	return n, err
+}
+
+func (x *streamConn) Write(p []byte) (int, error)          { return x.writer.Write(p) }
+func (x *streamConn) Close() error                          { _ = x.writer.Close(); if x.reader != nil { _ = x.reader.Close() }; return nil }
+func (x *streamConn) LocalAddr() net.Addr                   { return &net.TCPAddr{} }
+func (x *streamConn) RemoteAddr() net.Addr                  { return &net.TCPAddr{} }
+func (x *streamConn) SetDeadline(_ time.Time) error         { return nil }
+func (x *streamConn) SetReadDeadline(_ time.Time) error     { return nil }
+func (x *streamConn) SetWriteDeadline(_ time.Time) error    { return nil }
