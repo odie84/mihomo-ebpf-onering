@@ -311,5 +311,23 @@ func (p *ebpfPacket) WriteBack(b []byte, addr net.Addr) (int, error) {
 	return len(b), nil
 }
 
+var activeEBPF *Listener
+
+func ReCreate(cfg Config) {
+	if activeEBPF != nil {
+		_ = activeEBPF.Close()
+		activeEBPF = nil
+	}
+	if !cfg.Enable {
+		return
+	}
+	ln, err := New(cfg)
+	if err != nil {
+		log.Errorln("[eBPF] start error: %v", err)
+		return
+	}
+	activeEBPF = ln
+}
+
 func (p *ebpfPacket) LocalAddrPort() netip.AddrPort { return p.src }
 func (p *ebpfPacket) SetReadDeadline(_ time.Time) error { return nil }
