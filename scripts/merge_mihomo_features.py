@@ -12,7 +12,7 @@ if (kit / "onering.go").exists():
 if (kit / "onering.patch").exists():
     subprocess.run(["git", "apply", "--whitespace=nowarn", str(kit.resolve() / "onering.patch")], cwd=mh, check=True)
 
-# 2. Inject XHTTP transport (transport/xhttp + VLESS xhttp-opts)
+# 2. Inject XHTTP transport (transport/xhttp + VLESS xhttp-opts + case "xhttp":)
 xhttp_dir = mh / "transport" / "xhttp"
 xhttp_dir.mkdir(parents=True, exist_ok=True)
 shutil.copy2("scripts/xhttp_client.go.tmpl", xhttp_dir / "client.go")
@@ -22,6 +22,40 @@ vt = vless_file.read_text()
 if "transport/xhttp" not in vt:
     vt = vt.replace(f'"{GH_MH}/transport/vmess"', f'"{GH_MH}/transport/vmess"\n\t"{GH_MH}/transport/xhttp"')
     vt = vt.replace('WSOpts          WSOptions          `proxy:"ws-opts,omitempty"`', 'WSOpts          WSOptions          `proxy:"ws-opts,omitempty"`\n\tXHTTPOpts       XHTTPOptions       `proxy:"xhttp-opts,omitempty"`')
+
+    xhttp_case = '''	case "xhttp":
+		realHost := v.option.XHTTPOpts.Host
+		if realHost == "" && v.option.XHTTPOpts.Headers != nil {
+			realHost = v.option.XHTTPOpts.Headers["Host"]
+		}
+		if realHost == "" {
+			realHost = EffectiveHostName(v.option.ServerName, v.option.Server)
+		}
+		xCfg := &xhttp.Config{
+			Host:    realHost,
+			Path:    v.option.XHTTPOpts.Path,
+			Mode:    v.option.XHTTPOpts.Mode,
+			Headers: v.option.XHTTPOpts.Headers,
+			TLS:     v.option.TLS,
+		}
+		tr := xhttp.NewTransport(ctx, func(dCtx context.Context) (net.Conn, error) {
+			rawConn, dErr := dialer.DialContext(dCtx, "tcp", v.addr, v.Base.DialOptions(opts...)...)
+			if dErr != nil {
+				return nil, dErr
+			}
+			if v.option.TLS {
+				return v.streamTLSConn(dCtx, rawConn, true)
+			}
+			return rawConn, nil
+		}, xCfg)
+		conn, err = tr.Dial(ctx)
+		if err != nil {
+			return nil, err
+		}
+'''
+    if '\tcase "ws":' in vt:
+        vt = vt.replace('\tcase "ws":', xhttp_case + '\tcase "ws":', 1)
+
     vt += '''
 type XHTTPOptions struct {
 	Host    string            `proxy:"host,omitempty"`
@@ -56,7 +90,6 @@ ebpf_imports = (
     f'\tciliumebpf "{GH_CILIUM}"\n'
     f'\t"{GH_CILIUM}/link"\n'
     f'\t"{GH_MH}/adapter/inbound"\n'
-    f'\t"{GH_MH}/common/sockopt"\n'
     f'\tC "{GH_MH}/constant"\n'
     f'\t"{GH_MH}/log"\n'
     f'\t"{GH_MH}/transport/socks5"\n'
