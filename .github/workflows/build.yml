@@ -45,10 +45,11 @@ jobs:
         working-directory: mihomo-upstream
         run: |
           mkdir -p ../release
-          go get github.com
+          CILIUM_PKG="github.com"
+          CILIUM_PKG="${CILIUM_PKG}/cilium/ebpf@v0.17.3"
+          go get "${CILIUM_PKG}"
           go mod tidy
-          VERSION=$(grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?' constant/version.go | head -n1)
-          [ -z "$VERSION" ] && VERSION="v1.19.29"
+          VERSION="v1.19.29"
           echo "Building Mihomo Version: $VERSION"
           LD_VER="github.com"
           LD_VER="${LD_VER}/metacubex/mihomo/constant.Version=${VERSION}"
