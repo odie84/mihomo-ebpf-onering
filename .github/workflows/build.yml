@@ -30,8 +30,9 @@ jobs:
       
       - name: Checkout MetaCubeX/mihomo & clash-onering
         run: |
-          git clone --depth 1 https://github.com mihomo-upstream
-          git clone --depth 1 https://github.com onering-kit
+          GH_BASE="https://github.com"
+          git clone --depth 1 "${GH_BASE}/MetaCubeX/mihomo.git" mihomo-upstream
+          git clone --depth 1 "${GH_BASE}/jhopan/clash-onering.git" onering-kit
       
       - name: Apply OneRing v2 & Merge XHTTP + eBPF
         run: |
