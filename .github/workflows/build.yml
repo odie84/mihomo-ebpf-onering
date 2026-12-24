@@ -57,15 +57,17 @@ jobs:
             -v -trimpath \
             -tags "with_gvisor" \
             -ldflags "-X ${LD_VER} -X ${LD_TIME} -s -w -buildid=" \
-            -o ../release/mihomo-${{ matrix.suffix }} \
+            -o ../release/mihomo-ebpf-onering-${{ matrix.suffix }} \
             .
           ls -lh ../release/
-          
-      - name: Publish to GitHub Releases
+
+      - name: Upload Binary to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-cores
           name: Mihomo-eBPF-Onering-XHTTP (AArch64 Unified)
-          files: mihomo-ebpf-onering-linux-arm64
+          files: release/*
+          draft: false
+          prerelease: false
           make_latest: true
           overwrite_files: true
