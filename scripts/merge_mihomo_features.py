@@ -46,14 +46,14 @@ if "listener/ebpf" not in ct:
 exec_file = mh / "hub" / "executor" / "executor.go"
 et = exec_file.read_text()
 if "listener/ebpf" not in et:
-    et = et.replace(f'"{GH_MH}/listener/tuic"', f'"{GH_MH}/listener/tuic"\n\tebpfListener "{GH_MH}/listener/ebpf"')
+    et = et.replace(f'"{GH_MH}/listener"', f'"{GH_MH}/listener"\n\tebpfListener "{GH_MH}/listener/ebpf"', 1)
     hooked = False
     for pat in [
-        r'(tuic\.ReCreateTuic\([^\n]+\))',
-        r'(listener\.ReCreateTProxy\([^\n]+\))',
-        r'(listener\.ReCreateRedir\([^\n]+\))',
+        r'(tuic\.ReCreateTuic\(([a-zA-Z0-9_]+)\.[^,\)]+[^\n]+\))',
+        r'(listener\.ReCreateTProxy\(([a-zA-Z0-9_]+)\.[^,\)]+[^\n]+\))',
+        r'(listener\.ReCreateRedir\(([a-zA-Z0-9_]+)\.[^,\)]+[^\n]+\))',
     ]:
-        et, count = re.subn(pat, r'\1\n\tebpfListener.ReCreate(cfg.EBPF)', et, count=1)
+        et, count = re.subn(pat, r'\1\n\tebpfListener.ReCreate(\2.EBPF)', et, count=1)
         if count > 0:
             hooked = True
             print(f"Hooked ebpfListener.ReCreate after {pat}")
