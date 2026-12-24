@@ -1,0 +1,315 @@
+package ebpf
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/binary"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"strconv"
+	"syscall"
+	"time"
+	"unsafe"
+
+	ciliumebpf "github.com"
+	"github.com"
+	"github.com"
+	"github.com"
+	C "github.com"
+	"github.com"
+	"github.com"
+	"github.com"
+)
+
+//go:embed ebpf_prog.o
+var bpfObjBytes []byte
+
+type Config struct {
+	Enable    bool     `yaml:"enable" json:"enable"`
+	Local     bool     `yaml:"local" json:"local"`
+	Interface []string `yaml:"interface" json:"interface"`
+}
+
+type flowKey struct {
+	SrcIP   uint32
+	SrcPort uint16
+	Proto   uint8
+	Pad     uint8
+}
+
+type origDst struct {
+	DstIP   uint32
+	DstPort uint16
+	Pad     uint16
+}
+
+type Listener struct {
+	cfg      Config
+	tcpLn    net.Listener
+	udpConn  *net.UDPConn
+	port     uint16
+	coll     *ciliumebpf.Collection
+	cgLink   link.Link
+	tcInLink []link.Link
+	closed   bool
+}
+
+func New(cfg Config) (*Listener, error) {
+	if !cfg.Enable {
+		return nil, nil
+	}
+	if len(cfg.Interface) == 0 {
+		cfg.Interface = []string{"br-lan"}
+	}
+	lc := net.ListenConfig{
+		Control: func(network, address string, c syscall.RawConn) error {
+			return c.Control(func(fd uintptr) {
+				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_TRANSPARENT, 1)
+				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_RECVORIGDSTADDR, 1)
+			})
+		},
+	}
+	ln, err := lc.Listen(context.Background(), "tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	port := uint16(ln.Addr().(*net.TCPAddr).Port)
+	pc, _ := lc.ListenPacket(context.Background(), "udp4", "127.0.0.1:"+strconv.Itoa(int(port)))
+
+	l := &Listener{
+		cfg:  cfg,
+		tcpLn: ln,
+		port: port,
+	}
+	if pc != nil {
+		l.udpConn = pc.(*net.UDPConn)
+	}
+	if err := l.attachEBPF(); err != nil {
+		log.Warnln("[eBPF] attach warning: %v", err)
+	}
+	go l.acceptTCP()
+	if l.udpConn != nil {
+		go l.acceptUDP()
+	}
+	log.Infoln("[eBPF] Pure eBPF (Zero-NFT) listener started on 127.0.0.1:%d", port)
+	return l, nil
+}
+
+func (l *Listener) attachEBPF() error {
+	spec, err := ciliumebpf.LoadCollectionSpecFromReader(bytes.NewReader(bpfObjBytes))
+	if err != nil {
+		return err
+	}
+	coll, err := ciliumebpf.NewCollection(spec)
+	if err != nil {
+		return err
+	}
+	l.coll = coll
+
+	if m := coll.Maps["cfg_map"]; m != nil {
+		_ = m.Put(uint32(0), uint32(l.port))
+		_ = m.Put(uint32(1), uint32(os.Getpid()))
+	}
+
+	_ = exec.Command("sysctl", "-w", "net.ipv4.tcp_mtu_probing=1").Run()
+
+	if l.cfg.Local {
+		_ = exec.Command("mount", "-t", "cgroup2", "none", "/sys/fs/cgroup").Run()
+		if prog := coll.Programs["mihomo_cgroup_connect4"]; prog != nil {
+			if lk, err := link.AttachCgroup(link.CgroupOptions{
+				Path:    "/sys/fs/cgroup",
+				Attach:  ciliumebpf.AttachCGroupInet4Connect,
+				Program: prog,
+			}); err == nil {
+				l.cgLink = lk
+			}
+		}
+	}
+
+	if pIn := coll.Programs["mihomo_tc_ingress"]; pIn != nil {
+		for _, ifaceName := range l.cfg.Interface {
+			_ = exec.Command("tc", "qdisc", "del", "dev", ifaceName, "clsact").Run()
+			ifi, err := net.InterfaceByName(ifaceName)
+			if err != nil {
+				continue
+			}
+			if lk, err := link.AttachTCX(link.TCXOptions{
+				Interface: ifi.Index,
+				Program:   pIn,
+				Attach:    ciliumebpf.AttachTCXIngress,
+			}); err == nil {
+				l.tcInLink = append(l.tcInLink, lk)
+			}
+		}
+	}
+	return nil
+}
+
+func (l *Listener) Close() error {
+	l.closed = true
+	for _, lk := range l.tcInLink {
+		_ = lk.Close()
+	}
+	if l.cgLink != nil {
+		_ = l.cgLink.Close()
+	}
+	if l.coll != nil {
+		l.coll.Close()
+	}
+	if l.tcpLn != nil {
+		_ = l.tcpLn.Close()
+	}
+	if l.udpConn != nil {
+		_ = l.udpConn.Close()
+	}
+	return nil
+}
+
+func (l *Listener) lookupOrigDst(src netip.AddrPort, proto uint8) netip.AddrPort {
+	if l.coll == nil {
+		return netip.AddrPort{}
+	}
+	m := l.coll.Maps["orig_dst_map"]
+	if m == nil {
+		return netip.AddrPort{}
+	}
+	ip4 := src.Addr().As4()
+	fk := flowKey{
+		SrcIP:   binary.NativeEndian.Uint32(ip4[:]),
+		SrcPort: htons(src.Port()),
+		Proto:   proto,
+	}
+	var od origDst
+	if err := m.Lookup(fk, &od); err != nil {
+		fk.SrcPort = 0
+		if err2 := m.Lookup(fk, &od); err2 != nil {
+			loIP := netip.MustParseAddr("127.0.0.1").As4()
+			fk.SrcIP = binary.NativeEndian.Uint32(loIP[:])
+			if err3 := m.Lookup(fk, &od); err3 != nil {
+				return netip.AddrPort{}
+			}
+		}
+	}
+	var dstBytes [4]byte
+	binary.NativeEndian.PutUint32(dstBytes[:], od.DstIP)
+	return netip.AddrPortFrom(netip.AddrFrom4(dstBytes), ntohs(od.DstPort))
+}
+
+func htons(v uint16) uint16 { return (v << 8) | (v >> 8) }
+func ntohs(v uint16) uint16 { return (v << 8) | (v >> 8) }
+
+func (l *Listener) acceptTCP() {
+	for {
+		conn, err := l.tcpLn.Accept()
+		if err != nil {
+			return
+		}
+		go func(c net.Conn) {
+			src := c.RemoteAddr().(*net.TCPAddr).AddrPort()
+			dst := c.LocalAddr().(*net.TCPAddr).AddrPort()
+			if dst.Addr().IsLoopback() {
+				dst = l.lookupOrigDst(src, 6)
+			}
+			if !dst.IsValid() {
+				_ = c.Close()
+				return
+			}
+			target := socks5.ParseAddr(dst.String())
+			tunnel.TCPIn() <- inbound.NewSocket(target, c, C.TPROXY)
+		}(conn)
+	}
+}
+
+func parseOrigDstOOB(oob []byte) netip.AddrPort {
+	msgs, err := syscall.ParseSocketControlMessage(oob)
+	if err != nil {
+		return netip.AddrPort{}
+	}
+	for _, msg := range msgs {
+		if msg.Header.Level == syscall.SOL_IP && msg.Header.Type == syscall.IP_RECVORIGDSTADDR && len(msg.Data) >= 8 {
+			port := binary.BigEndian.Uint16(msg.Data[2:4])
+			var ip [4]byte
+			copy(ip[:], msg.Data[4:8])
+			return netip.AddrPortFrom(netip.AddrFrom4(ip), port)
+		}
+	}
+	_ = unsafe.Sizeof(0)
+	return netip.AddrPort{}
+}
+
+func (l *Listener) acceptUDP() {
+	buffer := make([]byte, 65535)
+	oob := make([]byte, 1024)
+	for {
+		n, oobn, _, src, err := l.udpConn.ReadMsgUDPAddrPort(buffer, oob)
+		if err != nil {
+			return
+		}
+		dst := parseOrigDstOOB(oob[:oobn])
+		if !dst.IsValid() {
+			continue
+		}
+		payload := make([]byte, n)
+		copy(payload, buffer[:n])
+		target := socks5.ParseAddr(dst.String())
+		pkt := &ebpfPacket{
+			udp:     l.udpConn,
+			src:     src,
+			dst:     dst,
+			payload: payload,
+		}
+		tunnel.UDPIn() <- inbound.NewPacket(target, pkt, C.TPROXY)
+	}
+}
+
+type ebpfPacket struct {
+	udp     *net.UDPConn
+	src     netip.AddrPort
+	dst     netip.AddrPort
+	payload []byte
+}
+
+func (p *ebpfPacket) Data() []byte  { return p.payload }
+func (p *ebpfPacket) Drop()         {}
+func (p *ebpfPacket) LocalAddr() net.Addr {
+	return net.UDPAddrFromAddrPort(p.src)
+}
+func (p *ebpfPacket) WriteBack(b []byte, addr net.Addr) (int, error) {
+	rawConn, err := p.udp.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	srcIP := p.dst.Addr().As4()
+	if addr != nil {
+		if ua, ok := addr.(*net.UDPAddr); ok && ua.IP.To4() != nil {
+			copy(srcIP[:], ua.IP.To4())
+		}
+	}
+	var pktInfo [12]byte
+	copy(pktInfo[4:8], srcIP[:])
+	hdr := syscall.Cmsghdr{
+		Level: syscall.SOL_IP,
+		Type:  syscall.IP_PKTINFO,
+		Len:   uint64(syscall.CmsgLen(12)),
+	}
+	cmsg := make([]byte, syscall.CmsgSpace(12))
+	*(*syscall.Cmsghdr)(unsafe.Pointer(&cmsg[0])) = hdr
+	copy(cmsg[syscall.CmsgLen(0):], pktInfo[:])
+
+	dstIP := p.src.Addr().As4()
+	sa := &syscall.SockaddrInet4{Port: int(p.src.Port()), Addr: dstIP}
+	var sendErr error
+	_ = rawConn.Control(func(fd uintptr) {
+		sendErr = syscall.Sendmsg(int(fd), b, cmsg, sa, 0)
+	})
+	if sendErr != nil {
+		return 0, sendErr
+	}
+	return len(b), nil
+}
+
+func (p *ebpfPacket) LocalAddrPort() netip.AddrPort { return p.src }
+func (p *ebpfPacket) SetReadDeadline(_ time.Time) error { return nil }
