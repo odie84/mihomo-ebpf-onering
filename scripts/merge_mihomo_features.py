@@ -12,31 +12,37 @@ if (kit / "onering.go").exists():
 if (kit / "onering.patch").exists():
     subprocess.run(["git", "apply", "--whitespace=nowarn", str(kit.resolve() / "onering.patch")], cwd=mh, check=True)
 
-# 2. Inject XHTTP transport (transport/xhttp + VLESS xhttp-opts + case "xhttp":)
+# 2. Inject XHTTP transport (transport/xhttp + VLESS, VMess, Trojan)
 xhttp_dir = mh / "transport" / "xhttp"
 xhttp_dir.mkdir(parents=True, exist_ok=True)
 shutil.copy2("scripts/xhttp_client.go.tmpl", xhttp_dir / "client.go")
 
-vless_file = mh / "adapter" / "outbound" / "vless.go"
-vt = vless_file.read_text()
-if "transport/xhttp" not in vt:
-    vt = vt.replace(f'"{GH_MH}/transport/vmess"', f'"{GH_MH}/transport/vmess"\n\t"{GH_MH}/transport/xhttp"')
-    vt = vt.replace('WSOpts          WSOptions          `proxy:"ws-opts,omitempty"`', 'WSOpts          WSOptions          `proxy:"ws-opts,omitempty"`\n\tXHTTPOpts       XHTTPOptions       `proxy:"xhttp-opts,omitempty"`')
+xhttp_struct = '''
+type XHTTPOptions struct {
+	Host    string            `proxy:"host,omitempty"`
+	Path    string            `proxy:"path,omitempty"`
+	Mode    string            `proxy:"mode,omitempty"`
+	Headers map[string]string `proxy:"headers,omitempty"`
+}
+'''
 
-    xhttp_case = '''	case "xhttp":
+def inject_xhttp_outbound(go_path: pathlib.Path, proto_type: str):
+    if not go_path.exists():
+        return
+    txt = go_path.read_text()
+    if "transport/xhttp" in txt:
+        return
+    txt = re.sub(r'("github\.com/metacubex/mihomo/transport/vmess")', r'\1\n\t"github.com"', txt, count=1)
+    txt = re.sub(r'(WSOpts\s+WSOptions\s+`proxy:"ws-opts,omitempty"`)', r'\1\n\tXHTTPOpts       XHTTPOptions       `proxy:"xhttp-opts,omitempty"`', txt, count=1)
+
+    if proto_type == "vless":
+        case_code = '''	case "xhttp":
 		realHost := v.option.XHTTPOpts.Host
 		if realHost == "" && v.option.XHTTPOpts.Headers != nil {
 			realHost = v.option.XHTTPOpts.Headers["Host"]
 		}
 		if realHost == "" {
 			realHost = EffectiveHostName(v.option.ServerName, v.option.Server)
-		}
-		xCfg := &xhttp.Config{
-			Host:    realHost,
-			Path:    v.option.XHTTPOpts.Path,
-			Mode:    v.option.XHTTPOpts.Mode,
-			Headers: v.option.XHTTPOpts.Headers,
-			TLS:     v.option.TLS,
 		}
 		tr := xhttp.NewTransport(ctx, func(dCtx context.Context) (net.Conn, error) {
 			rawConn, dErr := dialer.DialContext(dCtx, "tcp", v.addr, v.Base.DialOptions(opts...)...)
@@ -47,24 +53,76 @@ if "transport/xhttp" not in vt:
 				return v.streamTLSConn(dCtx, rawConn, true)
 			}
 			return rawConn, nil
-		}, xCfg)
+		}, &xhttp.Config{
+			Host: realHost, Path: v.option.XHTTPOpts.Path,
+			Mode: v.option.XHTTPOpts.Mode, Headers: v.option.XHTTPOpts.Headers, TLS: v.option.TLS,
+		})
 		conn, err = tr.Dial(ctx)
 		if err != nil {
 			return nil, err
 		}
 '''
-    if '\tcase "ws":' in vt:
-        vt = vt.replace('\tcase "ws":', xhttp_case + '\tcase "ws":', 1)
-
-    vt += '''
-type XHTTPOptions struct {
-	Host    string            `proxy:"host,omitempty"`
-	Path    string            `proxy:"path,omitempty"`
-	Mode    string            `proxy:"mode,omitempty"`
-	Headers map[string]string `proxy:"headers,omitempty"`
-}
+    elif proto_type == "vmess":
+        case_code = '''	case "xhttp":
+		realHost := v.option.XHTTPOpts.Host
+		if realHost == "" && v.option.XHTTPOpts.Headers != nil {
+			realHost = v.option.XHTTPOpts.Headers["Host"]
+		}
+		if realHost == "" {
+			realHost = EffectiveHostName(v.option.ServerName, v.option.Server)
+		}
+		tr := xhttp.NewTransport(ctx, func(dCtx context.Context) (net.Conn, error) {
+			rawConn, dErr := dialer.DialContext(dCtx, "tcp", v.addr, v.Base.DialOptions(opts...)...)
+			if dErr != nil {
+				return nil, dErr
+			}
+			if v.option.TLS {
+				return v.streamTLSConn(dCtx, rawConn, true)
+			}
+			return rawConn, nil
+		}, &xhttp.Config{
+			Host: realHost, Path: v.option.XHTTPOpts.Path,
+			Mode: v.option.XHTTPOpts.Mode, Headers: v.option.XHTTPOpts.Headers, TLS: v.option.TLS,
+		})
+		conn, err = tr.Dial(ctx)
+		if err != nil {
+			return nil, err
+		}
 '''
-    vless_file.write_text(vt)
+    else:
+        case_code = '''	case "xhttp":
+		realHost := t.option.XHTTPOpts.Host
+		if realHost == "" && t.option.XHTTPOpts.Headers != nil {
+			realHost = t.option.XHTTPOpts.Headers["Host"]
+		}
+		if realHost == "" {
+			realHost = EffectiveHostName(t.option.SNI, t.option.Server)
+		}
+		tr := xhttp.NewTransport(ctx, func(dCtx context.Context) (net.Conn, error) {
+			rawConn, dErr := dialer.DialContext(dCtx, "tcp", t.addr, t.Base.DialOptions(opts...)...)
+			if dErr != nil {
+				return nil, dErr
+			}
+			return t.streamTLSConn(dCtx, rawConn, true)
+		}, &xhttp.Config{
+			Host: realHost, Path: t.option.XHTTPOpts.Path,
+			Mode: t.option.XHTTPOpts.Mode, Headers: t.option.XHTTPOpts.Headers, TLS: true,
+		})
+		conn, err = tr.Dial(ctx)
+		if err != nil {
+			return nil, err
+		}
+'''
+
+    if '\tcase "ws":' in txt:
+        txt = txt.replace('\tcase "ws":', case_code + '\tcase "ws":', 1)
+    if proto_type == "vless":
+        txt += xhttp_struct
+    go_path.write_text(txt)
+
+inject_xhttp_outbound(mh / "adapter" / "outbound" / "vless.go", "vless")
+inject_xhttp_outbound(mh / "adapter" / "outbound" / "vmess.go", "vmess")
+inject_xhttp_outbound(mh / "adapter" / "outbound" / "trojan.go", "trojan")
 
 # 3. Inject Pure eBPF listener (listener/ebpf + config + executor)
 ebpf_dir = mh / "listener" / "ebpf"
@@ -112,4 +170,4 @@ if "listener/ebpf" not in et:
     et = et.replace('tuic.ReCreateTuic(cfg.TuicServer, tunnel.TCPIn(), tunnel.UDPIn())', 'tuic.ReCreateTuic(cfg.TuicServer, tunnel.TCPIn(), tunnel.UDPIn())\n\tebpfListener.ReCreate(cfg.EBPF)')
     exec_file.write_text(et)
 
-print("Successfully merged OneRing v2 + XHTTP + Pure eBPF into Mihomo!")
+print("Successfully merged OneRing v2 + XHTTP (VLESS/VMess/Trojan) + Pure eBPF into Mihomo!")
