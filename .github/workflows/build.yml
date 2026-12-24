@@ -59,6 +59,7 @@ jobs:
             -ldflags "-X ${LD_VER} -X ${LD_TIME} -s -w -buildid=" \
             -o ../release/mihomo-${{ matrix.suffix }} \
             .
+          ls -lh ../release/
           
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
