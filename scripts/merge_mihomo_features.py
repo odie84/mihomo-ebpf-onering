@@ -35,8 +35,8 @@ ebpf_imports = (
     ')'
 )
 ln_code = re.sub(r'import\s*\([\s\S]*?\)', ebpf_imports, ebpf_tmpl, count=1)
-ln_code = ln_code.replace("tunnel.TCPIn().Put(inbound.NewSocket(target, c, C.TPROXY))", "tunnel.Tunnel.HandleTCPConn(inbound.NewSocket(target, c, C.TPROXY))")
-ln_code = ln_code.replace("tunnel.UDPIn().Put(inbound.NewPacket(target, pkt, C.TPROXY))", "tunnel.Tunnel.HandleUDPPacket(inbound.NewPacket(target, pkt, C.TPROXY))")
+ln_code = re.sub(r'tunnel\.(?:TCPIn\(\)\.Put|HandleTCPConn)\(', 'tunnel.Tunnel.HandleTCPConn(', ln_code)
+ln_code = re.sub(r'tunnel\.(?:UDPIn\(\)\.Put|HandleUDPPacket)\(', 'tunnel.Tunnel.HandleUDPPacket(', ln_code)
 (ebpf_dir / "listener.go").write_text(ln_code)
 
 cfg_file = mh / "config" / "config.go"
