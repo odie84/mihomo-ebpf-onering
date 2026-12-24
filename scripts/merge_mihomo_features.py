@@ -37,17 +37,13 @@ ebpf_imports = (
 (ebpf_dir / "listener.go").write_text(re.sub(r'import\s*\([\s\S]*?\)', ebpf_imports, ebpf_tmpl, count=1))
 
 tproxy_dir = mh / "listener" / "tproxy"
-tcp_push = "tunnel.TCPIn() <- inbound.NewSocket(target, c, C.TPROXY)"
-udp_push = "tunnel.UDPIn() <- inbound.NewPacket(target, pkt, C.TPROXY)"
-if tproxy_dir.exists():
-    for tf in tproxy_dir.glob("*.go"):
-        tt = tf.read_text()
-        m_tcp = re.search(r'(tcpIn\s*<-.*NewSocket[^\n]+)', tt)
-        m_udp = re.search(r'(udpIn\s*<-.*NewPacket[^\n]+)', tt)
-        if m_tcp:
-            tcp_push = m_tcp.group(1).replace("tcpIn", "tunnel.TCPIn()").replace("conn", "c")
-        if m_udp:
-            udp_push = m_udp.group(1).replace("udpIn", "tunnel.UDPIn()").replace("packet", "pkt")
+for tf in sorted(tproxy_dir.glob("*.go")):
+    tt = tf.read_text()
+    if "NewSocket" in tt or "NewPacket" in tt:
+        print(f"=== {tf.name} ===")
+        for line in tt.splitlines():
+            if any(k in line for k in ["NewSocket", "NewPacket", "tcpIn", "udpIn", "TCPIn", "UDPIn"]):
+                print(line)
 
 ln_go = (ebpf_dir / "listener.go").read_text()
 ln_go = re.sub(r'tcConn, meta := inbound\.NewSocket[^\n]+\n\s*tunnel\.TCPIn\(\)[^\n]+', tcp_push, ln_go)
