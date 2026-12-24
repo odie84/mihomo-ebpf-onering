@@ -28,8 +28,7 @@ def inject_xhttp_outbound(go_path: pathlib.Path, proto_type: str):
     txt = go_path.read_text()
     if "transport/xhttp" in txt:
         return
-    txt = re.sub(r'("github\.com/metacubex/mihomo/transport/vmess")', r'\1\n\t"github.com"', txt, count=1)
-    txt = re.sub(r'(WSOpts\s+WSOptions\s+`proxy:"ws-opts,omitempty"`)', r'\1\n\tXHTTPOpts       XHTTPOptions       `proxy:"xhttp-opts,omitempty"`', txt, count=1)
+        txt = txt.replace(f'"{GH_MH}/transport/vmess"', f'"{GH_MH}/transport/vmess"\n\t"{GH_MH}/transport/xhttp"', 1)
 
     if proto_type == "vless":
         case_code = '''	case "xhttp":
