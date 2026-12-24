@@ -6,17 +6,7 @@ kit = pathlib.Path("onering-kit")
 GH_MH = "github.com" + "/metacubex/mihomo"
 GH_CILIUM = "github.com" + "/cilium/ebpf"
 
-# 1. Apply OneRing v2 from clash-onering
-out_dir = mh / "adapter" / "outbound"
-out_dir.mkdir(parents=True, exist_ok=True)
-if (kit / "onering.go").exists():
-    shutil.copy2(kit / "onering.go", out_dir / "onering.go")
-if (kit / "onering.patch").exists():
-    subprocess.run(
-        ["git", "apply", "--whitespace=nowarn", "--3way", str(kit.resolve() / "onering.patch")],
-        cwd=mh,
-        check=False,
-    )
+
 
 # 2. Inject XHTTP transport (transport/xhttp + VLESS, VMess, Trojan)
 xhttp_dir = mh / "transport" / "xhttp"
