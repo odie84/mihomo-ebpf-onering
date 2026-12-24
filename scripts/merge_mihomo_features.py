@@ -34,21 +34,10 @@ ebpf_imports = (
     f'\t"{GH_MH}/tunnel"\n'
     ')'
 )
-(ebpf_dir / "listener.go").write_text(re.sub(r'import\s*\([\s\S]*?\)', ebpf_imports, ebpf_tmpl, count=1))
-
-tproxy_dir = mh / "listener" / "tproxy"
-for tf in sorted(tproxy_dir.glob("*.go")):
-    tt = tf.read_text()
-    if "NewSocket" in tt or "NewPacket" in tt:
-        print(f"=== {tf.name} ===")
-        for line in tt.splitlines():
-            if any(k in line for k in ["NewSocket", "NewPacket", "tcpIn", "udpIn", "TCPIn", "UDPIn"]):
-                print(line)
-
-ln_go = (ebpf_dir / "listener.go").read_text()
-ln_go = re.sub(r'tcConn, meta := inbound\.NewSocket[^\n]+\n\s*tunnel\.TCPIn\(\)[^\n]+', tcp_push, ln_go)
-ln_go = re.sub(r'udpPkt, meta := inbound\.NewPacket[^\n]+\n\s*tunnel\.UDPIn\(\)[^\n]+', udp_push, ln_go)
-(ebpf_dir / "listener.go").write_text(ln_go)
+ln_code = re.sub(r'import\s*\([\s\S]*?\)', ebpf_imports, ebpf_tmpl, count=1)
+ln_code = ln_code.replace("tunnel.TCPIn().Put(inbound.NewSocket(target, c, C.TPROXY))", "tunnel.HandleTCPConn(inbound.NewSocket(target, c, C.TPROXY))")
+ln_code = ln_code.replace("tunnel.UDPIn().Put(inbound.NewPacket(target, pkt, C.TPROXY))", "tunnel.HandleUDPPacket(inbound.NewPacket(target, pkt, C.TPROXY))")
+(ebpf_dir / "listener.go").write_text(ln_code)
 
 cfg_file = mh / "config" / "config.go"
 ct = cfg_file.read_text()
