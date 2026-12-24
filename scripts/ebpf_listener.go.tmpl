@@ -218,8 +218,7 @@ func (l *Listener) acceptTCP() {
 				return
 			}
 			target := socks5.ParseAddr(dst.String())
-			tcConn, meta := inbound.NewSocket(target, c, C.TPROXY)
-			tunnel.TCPIn() <- inbound.NewConnContext(tcConn, meta)
+			tunnel.TCPIn().Put(inbound.NewSocket(target, c, C.TPROXY))
 		}(conn)
 	}
 }
@@ -263,8 +262,7 @@ func (l *Listener) acceptUDP() {
 			dst:     dst,
 			payload: payload,
 		}
-		udpPkt, meta := inbound.NewPacket(target, pkt, C.TPROXY)
-		tunnel.UDPIn() <- inbound.NewPacketAdapter(udpPkt, meta)
+		tunnel.UDPIn().Put(inbound.NewPacket(target, pkt, C.TPROXY))
 	}
 }
 
