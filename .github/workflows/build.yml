@@ -28,15 +28,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev
       
-      - name: Checkout MetaCubeX/mihomo & clash-onering
+      - name: Checkout clash-onering & Apply Base Patch
         run: |
           GH_BASE="https://github.com"
-          git clone --depth 1 "${GH_BASE}/MetaCubeX/mihomo.git" mihomo-upstream
           git clone --depth 1 "${GH_BASE}/jhopan/clash-onering.git" onering-kit
-      
-      - name: Apply OneRing v2 & Merge XHTTP + eBPF
+          cd onering-kit
+          bash apply.sh --ver v1.19.29
+          mv mihomo ../mihomo-upstream
+
+      - name: Compile eBPF & Merge XHTTP + eBPF
         run: |
-          clang -O2 -g -target bpf -D__TARGET_ARCH_${{ matrix.goarch }} -I/usr/include/$(uname -m)-linux-gnu -c scripts/ebpf_prog.c -o scripts/ebpf_prog.o
+          clang -O2 -g -target bpf -D__TARGET_ARCH_arm64 -I/usr/include/$(uname -m)-linux-gnu -c scripts/ebpf_prog.c -o scripts/ebpf_prog.o
           python3 scripts/merge_mihomo_features.py
           
       - name: Tidy & Build Mihomo
