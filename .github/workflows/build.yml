@@ -45,6 +45,7 @@ jobs:
         working-directory: mihomo-upstream
         run: |
           mkdir -p ../release
+          go get github.com
           go mod tidy
           VERSION=$(grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?' constant/version.go | head -n1)
           [ -z "$VERSION" ] && VERSION="v1.19.29"
