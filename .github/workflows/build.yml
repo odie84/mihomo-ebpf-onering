@@ -47,20 +47,20 @@ jobs:
           mkdir -p ../release
           go mod tidy
           VERSION=$(grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?' constant/version.go | head -n1)
-          [ -z "$VERSION" ] && VERSION="v1.19.29-onering"
+          [ -z "$VERSION" ] && VERSION="v1.19.29"
           echo "Building Mihomo Version: $VERSION"
           LD_VER="github.com"
           LD_VER="${LD_VER}/metacubex/mihomo/constant.Version=${VERSION}"
           LD_TIME="github.com"
           LD_TIME="${LD_TIME}/metacubex/mihomo/constant.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build \
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
             -v -trimpath \
             -tags "with_gvisor" \
             -ldflags "-X ${LD_VER} -X ${LD_TIME} -s -w -buildid=" \
-            -o ../release/mihomo-ebpf-onering-${{ matrix.suffix }} \
+            -o ../release/mihomo-ebpf-onering-linux-arm64 \
             .
-          ls -lh ../release/
-
+          file ../release/mihomo-ebpf-onering-linux-arm64
+          
       - name: Upload Binary to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
