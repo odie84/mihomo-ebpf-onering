@@ -36,6 +36,24 @@ ebpf_imports = (
 )
 (ebpf_dir / "listener.go").write_text(re.sub(r'import\s*\([\s\S]*?\)', ebpf_imports, ebpf_tmpl, count=1))
 
+tproxy_dir = mh / "listener" / "tproxy"
+tcp_push = "tunnel.TCPIn() <- inbound.NewSocket(target, c, C.TPROXY)"
+udp_push = "tunnel.UDPIn() <- inbound.NewPacket(target, pkt, C.TPROXY)"
+if tproxy_dir.exists():
+    for tf in tproxy_dir.glob("*.go"):
+        tt = tf.read_text()
+        m_tcp = re.search(r'(tcpIn\s*<-.*NewSocket[^\n]+)', tt)
+        m_udp = re.search(r'(udpIn\s*<-.*NewPacket[^\n]+)', tt)
+        if m_tcp:
+            tcp_push = m_tcp.group(1).replace("tcpIn", "tunnel.TCPIn()").replace("conn", "c")
+        if m_udp:
+            udp_push = m_udp.group(1).replace("udpIn", "tunnel.UDPIn()").replace("packet", "pkt")
+
+ln_go = (ebpf_dir / "listener.go").read_text()
+ln_go = re.sub(r'tcConn, meta := inbound\.NewSocket[^\n]+\n\s*tunnel\.TCPIn\(\)[^\n]+', tcp_push, ln_go)
+ln_go = re.sub(r'udpPkt, meta := inbound\.NewPacket[^\n]+\n\s*tunnel\.UDPIn\(\)[^\n]+', udp_push, ln_go)
+(ebpf_dir / "listener.go").write_text(ln_go)
+
 cfg_file = mh / "config" / "config.go"
 ct = cfg_file.read_text()
 if "listener/ebpf" not in ct:
