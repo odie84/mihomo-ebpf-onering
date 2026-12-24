@@ -156,6 +156,26 @@ func (t *Transport) Dial(ctx context.Context) (net.Conn, error) {
 		return nil, fmt.Errorf("xhttp downlink HTTP %d", getResp.StatusCode)
 	}
 
+	if t.cfg.Mode == "stream-up" {
+		pr, pw := io.Pipe()
+		postReq, err := http.NewRequestWithContext(t.ctx, http.MethodPost, sessURL, pr)
+		if err != nil {
+			_ = getResp.Body.Close()
+			_ = pr.Close()
+			_ = pw.Close()
+			return nil, err
+		}
+		applyHeaders(postReq, t.cfg)
+		postReq.Header.Set("Content-Type", "application/octet-stream")
+		go func() {
+			resp, doErr := hc.Do(postReq)
+			if doErr == nil && resp != nil {
+				_ = resp.Body.Close()
+			}
+		}()
+		return &streamUpConn{reader: getResp.Body, writer: pw}, nil
+	}
+
 	return &packetConn{ctx: t.ctx, hc: hc, cfg: t.cfg, upBase: sessURL, reader: getResp.Body}, nil
 }
 
@@ -245,3 +265,23 @@ func (x *streamConn) RemoteAddr() net.Addr                  { return &net.TCPAdd
 func (x *streamConn) SetDeadline(_ time.Time) error         { return nil }
 func (x *streamConn) SetReadDeadline(_ time.Time) error     { return nil }
 func (x *streamConn) SetWriteDeadline(_ time.Time) error    { return nil }
+
+type streamUpConn struct {
+	reader io.ReadCloser
+	writer *io.PipeWriter
+}
+
+func (x *streamUpConn) Read(p []byte) (int, error) {
+	n, err := x.reader.Read(p)
+	if err != nil && strings.Contains(err.Error(), "response body closed") {
+		return n, io.EOF
+	}
+	return n, err
+}
+func (x *streamUpConn) Write(p []byte) (int, error)          { return x.writer.Write(p) }
+func (x *streamUpConn) Close() error                          { _ = x.writer.Close(); return x.reader.Close() }
+func (x *streamUpConn) LocalAddr() net.Addr                   { return &net.TCPAddr{} }
+func (x *streamUpConn) RemoteAddr() net.Addr                  { return &net.TCPAddr{} }
+func (x *streamUpConn) SetDeadline(_ time.Time) error         { return nil }
+func (x *streamUpConn) SetReadDeadline(_ time.Time) error     { return nil }
+func (x *streamUpConn) SetWriteDeadline(_ time.Time) error    { return nil }
