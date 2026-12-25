@@ -33,6 +33,7 @@ jobs:
           fi
           cp ../onering-kit/onering.go adapter/outbound/onering.go
           git apply --whitespace=nowarn --3way ../onering-kit/onering.patch || git apply --whitespace=nowarn --reject ../onering-kit/onering.patch || true
+          git checkout -- adapter/outbound/tailscale.go adapter/outboundgroup/ || true
           find . -name "*.rej" -exec head -n 50 {} +
           python3 - << 'EOF'
           import pathlib
