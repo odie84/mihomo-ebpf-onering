@@ -46,8 +46,16 @@ if "listener/ebpf" not in ct:
     ct, n_gen = re.subn(r'(TProxyPort\s+int[^\n]+)', r'\1\n\tEBPF       ebpfListener.Config `yaml:"ebpf" json:"ebpf"`', ct, count=1)
     if n_gen == 0:
         raise RuntimeError("Could not inject EBPF field into General struct in config.go!")
-    ct = re.sub(r'(TProxyPort\s+int\s+`yaml:"tproxy-port[^`]*`)', r'\1\n\tEBPF       ebpfListener.Config `yaml:"ebpf,omitempty"`', ct)
-    ct = ct.replace('TProxyPort: rawCfg.TProxyPort,', 'TProxyPort: rawCfg.TProxyPort,\n\t\tEBPF: rawCfg.EBPF,', 1)
+    # Parse ebpf: directly from raw YAML buffer in Parse(buf []byte)
+    ct, n_parse = re.subn(
+        r'(rawCfg,\s*err\s*:=\s*UnmarshalRawConfig\(buf\)\s*\n\s*if\s+err\s*!=\s*nil\s*\{\s*\n\s*return\s+nil,\s*err\s*\n\s*\})',
+        r'\1\n\tvar ebpfWrap struct { EBPF ebpfListener.Config `yaml:"ebpf"` }\n\t_ = yaml.Unmarshal(buf, &ebpfWrap)',
+        ct,
+        count=1,
+    )
+    if n_parse == 0:
+        raise RuntimeError("Could not hook yaml.Unmarshal(buf, &ebpfWrap) in config.go!")
+    ct = ct.replace('general := &General{', 'general := &General{\n\t\tEBPF: ebpfWrap.EBPF,', 1)
     cfg_file.write_text(ct)
 
 exec_file = mh / "hub" / "executor" / "executor.go"
