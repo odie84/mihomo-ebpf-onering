@@ -45,12 +45,13 @@ jobs:
           p.write_text("\n".join(lines) + "\n")
           EOF
 
-      - name: Build Mihomo (linux-arm64)
+            - name: Build Mihomo (linux-arm64)
         working-directory: mihomo-upstream
         run: |
           mkdir -p ../release
           [ ! -d vendor ] && go mod tidy
           VERSION="v1.19.35-ebpf-onering"
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
           LD_BASE="github.com"
           LD_VER="${LD_BASE}/metacubex/mihomo/constant.Version=${VERSION}"
           LD_TIME="${LD_BASE}/metacubex/mihomo/constant.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -68,7 +69,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-cores
-          name: Mihomo-eBPF-Onering-XHTTP (AArch64)
+          name: Mihomo ${{ env.VERSION }} (eBPF + Onering + XHTTP AArch64)
+          body: "Built version: ${{ env.VERSION }}"
           files: release/*
           draft: false
           prerelease: false
