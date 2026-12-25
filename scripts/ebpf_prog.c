@@ -27,6 +27,7 @@ struct {
     __uint(max_entries, 4);
     __type(key, __u32);
     __type(value, __u32);
+    __uint(pinning, LIBBPF_PIN_BY_NAME);
 } cfg_map SEC(".maps");
 
 struct {
@@ -34,6 +35,7 @@ struct {
     __uint(max_entries, 65536);
     __type(key, struct flow_key);
     __type(value, struct orig_dst);
+    __uint(pinning, LIBBPF_PIN_BY_NAME);
 } orig_dst_map SEC(".maps");
 
 static __always_inline int is_private_ipv4(__u32 ip_be) {
