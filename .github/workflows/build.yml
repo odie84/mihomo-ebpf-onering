@@ -56,11 +56,11 @@ jobs:
           MOD_FLAG=""
           [ -d vendor ] && MOD_FLAG="-mod=vendor"
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
-            ${MOD_FLAG} -v -trimpath \
-            -tags "with_gvisor with_ebpf" \
-            -ldflags "-X ${LD_VER} -X ${LD_TIME} -s -w -buildid=" \
-            -o ../release/mihomo-ebpf-onering-linux-arm64 \
-            .
+           ${MOD_FLAG} -v -trimpath \
+           -tags "with_gvisor with_ebpf no_easytier no_zerotier no_tailscale" \
+           -ldflags "-X ${LD_VER} -X ${LD_TIME} -s -w -buildid=" \
+           -o ../release/mihomo-ebpf-onering-linux-arm64 \
+           .
           file ../release/mihomo-ebpf-onering-linux-arm64
 
       - name: Upload Binary to GitHub Release
