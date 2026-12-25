@@ -337,6 +337,16 @@ func (p *ebpfPacket) WriteBack(b []byte, addr net.Addr) (int, error) {
 var activeEBPF *Listener
 
 func ReCreate(cfg Config) {
+	if !cfg.Enable && C.Path.Config() != "" {
+		if raw, err := os.ReadFile(C.Path.Config()); err == nil {
+			var wrap struct {
+				EBPF Config `yaml:"ebpf"`
+			}
+			if yaml.Unmarshal(raw, &wrap) == nil && wrap.EBPF.Enable {
+				cfg = wrap.EBPF
+			}
+		}
+	}
 	fmt.Fprintf(os.Stderr, "[eBPF] ReCreate called: enable=%v local=%v iface=%v\n", cfg.Enable, cfg.Local, cfg.Interface)
 	if activeEBPF != nil {
 		_ = activeEBPF.Close()
