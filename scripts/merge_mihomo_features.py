@@ -42,11 +42,12 @@ ln_code = re.sub(r'tunnel\.(?:UDPIn\(\)\.Put|HandleUDPPacket)\(', 'tunnel.Tunnel
 cfg_file = mh / "config" / "config.go"
 ct = cfg_file.read_text()
 if "listener/ebpf" not in ct:
-    ct = ct.replace(f'"{GH_MH}/listener/tuic"', f'"{GH_MH}/listener/tuic"\n\tebpfListener "{GH_MH}/listener/ebpf"')
-    ct, n_gen = re.subn(r'(TProxyPort\s+int[^\n]+)', r'\1\n\tEBPF       ebpfListener.Config `yaml:"ebpf"`', ct, count=1)
+    ct = ct.replace(f'"{GH_MH}/constant"', f'"{GH_MH}/constant"\n\tebpfListener "{GH_MH}/listener/ebpf"', 1)
+    ct, n_gen = re.subn(r'(TProxyPort\s+int[^\n]+)', r'\1\n\tEBPF       ebpfListener.Config `yaml:"ebpf" json:"ebpf"`', ct, count=1)
     if n_gen == 0:
         raise RuntimeError("Could not inject EBPF field into General struct in config.go!")
-    ct = ct.replace('TuicServer TuicServer `yaml:"tuic-server"`', 'TuicServer TuicServer `yaml:"tuic-server"`\n\tEBPF       ebpfListener.Config `yaml:"ebpf"`', 1)
+    ct = re.sub(r'(TProxyPort\s+int\s+`yaml:"tproxy-port[^`]*`)', r'\1\n\tEBPF       ebpfListener.Config `yaml:"ebpf,omitempty"`', ct)
+    ct = ct.replace('TProxyPort: rawCfg.TProxyPort,', 'TProxyPort: rawCfg.TProxyPort,\n\t\tEBPF: rawCfg.EBPF,', 1)
     cfg_file.write_text(ct)
 
 exec_file = mh / "hub" / "executor" / "executor.go"
