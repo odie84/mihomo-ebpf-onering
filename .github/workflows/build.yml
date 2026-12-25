@@ -45,12 +45,15 @@ jobs:
           p.write_text("\n".join(lines) + "\n")
           EOF
 
-            - name: Build Mihomo (linux-arm64)
+      - name: Build Mihomo (linux-arm64)
         working-directory: mihomo-upstream
         run: |
           mkdir -p ../release
           [ ! -d vendor ] && go mod tidy
-          VERSION="v1.19.35-ebpf-onering"
+          UP_VER=$(grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' constant/version.go | head -n1)
+          [ -z "$UP_VER" ] && UP_VER=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com | awk -F'/' '{print $NF}')
+          [ -z "$UP_VER" ] && UP_VER="v1.19.36"
+          VERSION="v${UP_VER#v}"
           echo "VERSION=$VERSION" >> $GITHUB_ENV
           LD_BASE="github.com"
           LD_VER="${LD_BASE}/metacubex/mihomo/constant.Version=${VERSION}"
