@@ -99,12 +99,23 @@ func New(cfg Config) (*Listener, error) {
 }
 
 func (l *Listener) attachEBPF() error {
+	_ = os.MkdirAll("/sys/fs/bpf", 0755)
+	_ = os.Remove("/sys/fs/bpf/mihomo_cfg_map")
+	_ = os.Remove("/sys/fs/bpf/mihomo_orig_dst_map")
+
 	spec, err := ciliumebpf.LoadCollectionSpecFromReader(bytes.NewReader(bpfObjBytes))
 	if err != nil {
+		log.Errorln("[eBPF] load spec error: %v", err)
 		return err
 	}
-	coll, err := ciliumebpf.NewCollection(spec)
+	for _, m := range spec.Maps {
+		m.Pinning = ciliumebpf.PinByName
+	}
+	coll, err := ciliumebpf.NewCollectionWithOptions(spec, ciliumebpf.CollectionOptions{
+		Maps: ciliumebpf.MapOptions{PinPath: "/sys/fs/bpf"},
+	})
 	if err != nil {
+		log.Errorln("[eBPF] collection error: %v", err)
 		return err
 	}
 	l.coll = coll
@@ -123,26 +134,30 @@ func (l *Listener) attachEBPF() error {
 				Path:    "/sys/fs/cgroup",
 				Attach:  ciliumebpf.AttachCGroupInet4Connect,
 				Program: prog,
-			}); err == nil {
+			}); err != nil {
+				log.Errorln("[eBPF] attach cgroup error: %v", err)
+			} else {
 				l.cgLink = lk
 			}
 		}
 	}
 
-	if pIn := coll.Programs["mihomo_tc_ingress"]; pIn != nil {
-		for _, ifaceName := range l.cfg.Interface {
-			_ = exec.Command("tc", "qdisc", "del", "dev", ifaceName, "clsact").Run()
-			ifi, err := net.InterfaceByName(ifaceName)
-			if err != nil {
-				continue
-			}
-			if lk, err := link.AttachTCX(link.TCXOptions{
-				Interface: ifi.Index,
-				Program:   pIn,
-				Attach:    ciliumebpf.AttachTCXIngress,
-			}); err == nil {
-				l.tcInLink = append(l.tcInLink, lk)
-			}
+	tmpObj := "/tmp/mihomo_ebpf_prog.o"
+	if err := os.WriteFile(tmpObj, bpfObjBytes, 0644); err != nil {
+		log.Errorln("[eBPF] write obj error: %v", err)
+		return err
+	}
+
+	for _, ifaceName := range l.cfg.Interface {
+		_ = exec.Command("tc", "qdisc", "del", "dev", ifaceName, "clsact").Run()
+		if out, err := exec.Command("tc", "qdisc", "add", "dev", ifaceName, "clsact").CombinedOutput(); err != nil {
+			log.Errorln("[eBPF] tc clsact %s error: %v (%s)", ifaceName, err, string(out))
+			continue
+		}
+		if out, err := exec.Command("tc", "filter", "add", "dev", ifaceName, "ingress", "bpf", "da", "obj", tmpObj, "sec", "tc/ingress").CombinedOutput(); err != nil {
+			log.Errorln("[eBPF] tc filter %s error: %v (%s)", ifaceName, err, string(out))
+		} else {
+			log.Errorln("[eBPF] attached tc/ingress to %s on 127.0.0.1:%d", ifaceName, l.port)
 		}
 	}
 	return nil
