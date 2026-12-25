@@ -62,19 +62,9 @@ exec_file = mh / "hub" / "executor" / "executor.go"
 et = exec_file.read_text()
 if "listener/ebpf" not in et:
     et = et.replace(f'"{GH_MH}/listener"', f'"{GH_MH}/listener"\n\tebpfListener "{GH_MH}/listener/ebpf"', 1)
-    hooked = False
-    for pat in [
-        r'(tuic\.ReCreateTuic\(([a-zA-Z0-9_]+)\.[^,\)]+[^\n]+\))',
-        r'(listener\.ReCreateTProxy\(([a-zA-Z0-9_]+)\.[^,\)]+[^\n]+\))',
-        r'(listener\.ReCreateRedir\(([a-zA-Z0-9_]+)\.[^,\)]+[^\n]+\))',
-    ]:
-        et, count = re.subn(pat, r'\1\n\tebpfListener.ReCreate(\2.EBPF)', et, count=1)
-        if count > 0:
-            hooked = True
-            print(f"Hooked ebpfListener.ReCreate after {pat}")
-            break
-    if not hooked:
-        raise RuntimeError("Could not find listener ReCreate hook in executor.go!")
+    et, count = re.subn(r'(updateGeneral\(([a-zA-Z0-9_]+)\.General[^\n]*\))', r'\1\n\tebpfListener.ReCreate(\2.General.EBPF)', et, count=1)
+    if count == 0:
+        raise RuntimeError("Could not hook ebpfListener.ReCreate after updateGeneral in executor.go!")
     exec_file.write_text(et)
 
 print("Successfully merged Pure eBPF onto Mihomo v1.19.29 (Native XHTTP + OneRing v2)!")
