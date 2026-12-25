@@ -134,6 +134,11 @@ func (l *Listener) attachEBPF() error {
 	}
 
 	_ = exec.Command("sysctl", "-w", "net.ipv4.tcp_mtu_probing=1").Run()
+	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.rp_filter=0").Run()
+	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.route_localnet=1").Run()
+	_ = exec.Command("ip", "rule", "del", "fwmark", "0x1eb", "lookup", "100").Run()
+	_ = exec.Command("ip", "rule", "add", "fwmark", "0x1eb", "lookup", "100").Run()
+	_ = exec.Command("ip", "route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", "100").Run()
 
 	if l.cfg.Local {
 		_ = exec.Command("mount", "-t", "cgroup2", "none", "/sys/fs/cgroup").Run()
@@ -173,6 +178,11 @@ func (l *Listener) attachEBPF() error {
 
 func (l *Listener) Close() error {
 	l.closed = true
+	for _, ifaceName := range l.cfg.Interface {
+		_ = exec.Command("tc", "qdisc", "del", "dev", ifaceName, "clsact").Run()
+	}
+	_ = exec.Command("ip", "rule", "del", "fwmark", "0x1eb", "lookup", "100").Run()
+	_ = exec.Command("ip", "route", "flush", "table", "100").Run()
 	for _, lk := range l.tcInLink {
 		_ = lk.Close()
 	}
