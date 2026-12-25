@@ -131,7 +131,7 @@ int mihomo_tc_ingress(struct __sk_buff *skb) {
 
     struct bpf_sock_tuple tuple = {};
     tuple.ipv4.saddr = ip->saddr;
-    tuple.ipv4.daddr = 0;
+    tuple.ipv4.daddr = bpf_htonl(0x7f000001);
     tuple.ipv4.sport = sport;
     tuple.ipv4.dport = bpf_htons((__u16)(*proxy_port));
 
