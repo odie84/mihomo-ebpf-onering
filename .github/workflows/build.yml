@@ -2,11 +2,6 @@ name: Build & Release mihomo-ebpf-onering (arm64)
 
 on:
   workflow_dispatch:
-    inputs:
-      ver:
-        description: "Tag versi MetaCubeX/mihomo (kosongkan untuk otomatis versi terbaru)"
-        required: false
-        default: ""
   push:
     branches: [main, master]
 
@@ -23,46 +18,42 @@ jobs:
         with:
           go-version: "stable"
 
-      - name: Install eBPF build tools (clang & libbpf)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev
-      
-      - name: Checkout clash-onering & Apply Base Patch
+      - name: Checkout zhangruiqiu/mihomo & clash-onering
         run: |
           GH_BASE="https://github.com"
+          git clone --depth 1 "${GH_BASE}/zhangruiqiu/mihomo.git" mihomo-upstream
           git clone --depth 1 "${GH_BASE}/jhopan/clash-onering.git" onering-kit
-          cd onering-kit
-          bash apply.sh v1.19.29
-          mv mihomo ../mihomo-upstream
 
-      - name: Compile eBPF & Merge XHTTP + eBPF
+      - name: Apply sing-tun & OneRing v2 Patches
+        working-directory: mihomo-upstream
         run: |
-          clang -O2 -g -target bpf -D__TARGET_ARCH_arm64 -I/usr/include/$(uname -m)-linux-gnu -c scripts/ebpf_prog.c -o scripts/ebpf_prog.o
-          python3 scripts/merge_mihomo_features.py
-          
-      - name: Tidy & Build Mihomo
+          if [ -f .github/patch/sing-tun.patch ]; then
+            go mod vendor
+            patch -p1 -d vendor/github.com < .github/patch/sing-tun.patch || true
+          fi
+          cp ../onering-kit/onering.go adapter/outbound/onering.go
+          git apply --whitespace=nowarn --3way ../onering-kit/onering.patch || git apply --whitespace=nowarn --reject ../onering-kit/onering.patch || true
+          find . -name "*.rej" -exec head -n 50 {} +
+
+      - name: Build Mihomo (linux-arm64)
         working-directory: mihomo-upstream
         run: |
           mkdir -p ../release
-          CILIUM_PKG="github.com"
-          CILIUM_PKG="${CILIUM_PKG}/cilium/ebpf@v0.17.3"
-          go get "${CILIUM_PKG}"
-          go mod tidy
-          VERSION="v1.19.29"
-          echo "Building Mihomo Version: $VERSION"
-          LD_VER="github.com"
-          LD_VER="${LD_VER}/metacubex/mihomo/constant.Version=${VERSION}"
-          LD_TIME="github.com"
-          LD_TIME="${LD_TIME}/metacubex/mihomo/constant.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          [ ! -d vendor ] && go mod tidy
+          VERSION="v1.19.35-ebpf-onering"
+          LD_BASE="github.com"
+          LD_VER="${LD_BASE}/metacubex/mihomo/constant.Version=${VERSION}"
+          LD_TIME="${LD_BASE}/metacubex/mihomo/constant.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          MOD_FLAG=""
+          [ -d vendor ] && MOD_FLAG="-mod=vendor"
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
-            -v -trimpath \
-            -tags "with_gvisor" \
+            ${MOD_FLAG} -v -trimpath \
+            -tags "with_gvisor with_ebpf" \
             -ldflags "-X ${LD_VER} -X ${LD_TIME} -s -w -buildid=" \
             -o ../release/mihomo-ebpf-onering-linux-arm64 \
             .
           file ../release/mihomo-ebpf-onering-linux-arm64
-          
+
       - name: Upload Binary to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
