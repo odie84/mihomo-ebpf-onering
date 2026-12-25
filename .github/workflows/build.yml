@@ -24,7 +24,7 @@ jobs:
           git clone --depth 1 "${GH_BASE}/zhangruiqiu/mihomo.git" mihomo-upstream
           git clone --depth 1 "${GH_BASE}/jhopan/clash-onering.git" onering-kit
 
-            - name: Apply sing-tun & OneRing v2 Patches
+      - name: Apply sing-tun & OneRing v2 Patches
         working-directory: mihomo-upstream
         run: |
           if [ -f .github/patch/sing-tun.patch ]; then
