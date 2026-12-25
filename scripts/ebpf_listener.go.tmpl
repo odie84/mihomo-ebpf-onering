@@ -99,9 +99,10 @@ func New(cfg Config) (*Listener, error) {
 }
 
 func (l *Listener) attachEBPF() error {
-	_ = os.MkdirAll("/sys/fs/bpf", 0755)
-	_ = os.Remove("/sys/fs/bpf/mihomo_cfg_map")
-	_ = os.Remove("/sys/fs/bpf/mihomo_orig_dst_map")
+	pinDir := "/sys/fs/bpf/tc/globals"
+	_ = os.MkdirAll(pinDir, 0755)
+	_ = os.Remove(pinDir + "/cfg_map")
+	_ = os.Remove(pinDir + "/orig_dst_map")
 
 	spec, err := ciliumebpf.LoadCollectionSpecFromReader(bytes.NewReader(bpfObjBytes))
 	if err != nil {
@@ -112,7 +113,7 @@ func (l *Listener) attachEBPF() error {
 		m.Pinning = ciliumebpf.PinByName
 	}
 	coll, err := ciliumebpf.NewCollectionWithOptions(spec, ciliumebpf.CollectionOptions{
-		Maps: ciliumebpf.MapOptions{PinPath: "/sys/fs/bpf"},
+		Maps: ciliumebpf.MapOptions{PinPath: pinDir},
 	})
 	if err != nil {
 		log.Errorln("[eBPF] collection error: %v", err)
