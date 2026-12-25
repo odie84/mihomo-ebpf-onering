@@ -103,6 +103,10 @@ int mihomo_tc_ingress(struct __sk_buff *skb) {
     __u32 ip_hdr_len = ip->ihl * 4;
     if ((void *)ip + ip_hdr_len > data_end) return TC_ACT_OK;
 
+    if (is_private_ipv4(ip->daddr)) {
+        return TC_ACT_OK;
+    }
+
     __u16 sport = 0, dport = 0;
     if (ip->protocol == IPPROTO_TCP) {
         struct tcphdr *tcp = (void *)ip + ip_hdr_len;
@@ -121,17 +125,13 @@ int mihomo_tc_ingress(struct __sk_buff *skb) {
         return TC_ACT_OK;
     }
 
-    if (is_private_ipv4(ip->daddr) && dport != bpf_htons(53)) {
-        return TC_ACT_OK;
-    }
-
     __u32 zero = 0;
     __u32 *proxy_port = bpf_map_lookup_elem(&cfg_map, &zero);
     if (!proxy_port || *proxy_port == 0) return TC_ACT_OK;
 
     struct bpf_sock_tuple tuple = {};
     tuple.ipv4.saddr = ip->saddr;
-    tuple.ipv4.daddr = bpf_htonl(0x7f000001);
+    tuple.ipv4.daddr = 0;
     tuple.ipv4.sport = sport;
     tuple.ipv4.dport = bpf_htons((__u16)(*proxy_port));
 
@@ -143,6 +143,7 @@ int mihomo_tc_ingress(struct __sk_buff *skb) {
     }
 
     if (sk) {
+        skb->mark = 0x1eb;
         bpf_sk_assign(skb, sk, 0);
         bpf_sk_release(sk);
     }
