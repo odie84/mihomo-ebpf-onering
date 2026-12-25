@@ -58,6 +58,10 @@ type Listener struct {
 }
 
 func New(cfg Config) (*Listener, error) {
+	fmt.Fprintf(os.Stderr, "[eBPF] New() called: enable=%v local=%v iface=%v\n", cfg.Enable, cfg.Local, cfg.Interface)
+	if !cfg.Enable {
+		return nil, nil
+	}
 	if !cfg.Enable {
 		return nil, nil
 	}
@@ -154,13 +158,13 @@ func (l *Listener) attachEBPF() error {
 	for _, ifaceName := range l.cfg.Interface {
 		_ = exec.Command("tc", "qdisc", "del", "dev", ifaceName, "clsact").Run()
 		if out, err := exec.Command("tc", "qdisc", "add", "dev", ifaceName, "clsact").CombinedOutput(); err != nil {
-			log.Errorln("[eBPF] tc clsact %s error: %v (%s)", ifaceName, err, string(out))
+			fmt.Fprintf(os.Stderr, "[eBPF] tc clsact %s error: %v (%s)\n", ifaceName, err, string(out))
 			continue
 		}
 		if out, err := exec.Command("tc", "filter", "add", "dev", ifaceName, "ingress", "bpf", "da", "obj", tmpObj, "sec", "tc/ingress").CombinedOutput(); err != nil {
-			log.Errorln("[eBPF] tc filter %s error: %v (%s)", ifaceName, err, string(out))
+			fmt.Fprintf(os.Stderr, "[eBPF] tc filter %s error: %v (%s)\n", ifaceName, err, string(out))
 		} else {
-			log.Errorln("[eBPF] attached tc/ingress to %s on 127.0.0.1:%d", ifaceName, l.port)
+			fmt.Fprintf(os.Stderr, "[eBPF] attached tc/ingress to %s on 127.0.0.1:%d\n", ifaceName, l.port)
 		}
 	}
 	return nil
