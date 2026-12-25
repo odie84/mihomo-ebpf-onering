@@ -43,7 +43,9 @@ cfg_file = mh / "config" / "config.go"
 ct = cfg_file.read_text()
 if "listener/ebpf" not in ct:
     ct = ct.replace(f'"{GH_MH}/listener/tuic"', f'"{GH_MH}/listener/tuic"\n\tebpfListener "{GH_MH}/listener/ebpf"')
-    ct = ct.replace('TProxyPort int `yaml:"tproxy-port"`', 'TProxyPort int `yaml:"tproxy-port"`\n\tEBPF       ebpfListener.Config `yaml:"ebpf"`', 1)
+    ct, n_gen = re.subn(r'(TProxyPort\s+int[^\n]+)', r'\1\n\tEBPF       ebpfListener.Config `yaml:"ebpf"`', ct, count=1)
+    if n_gen == 0:
+        raise RuntimeError("Could not inject EBPF field into General struct in config.go!")
     ct = ct.replace('TuicServer TuicServer `yaml:"tuic-server"`', 'TuicServer TuicServer `yaml:"tuic-server"`\n\tEBPF       ebpfListener.Config `yaml:"ebpf"`', 1)
     cfg_file.write_text(ct)
 
