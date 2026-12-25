@@ -11,6 +11,8 @@ if pathlib.Path("scripts/ebpf_prog.o").exists():
     shutil.copy2("scripts/ebpf_prog.o", ebpf_dir / "ebpf_prog.o")
 
 ebpf_tmpl = pathlib.Path("scripts/ebpf_listener.go.tmpl").read_text()
+YAML_PKG = "gopkg.in" + "/yaml.v3"
+
 ebpf_imports = (
     'import (\n'
     '\t"bytes"\n'
@@ -33,6 +35,7 @@ ebpf_imports = (
     f'\t"{GH_MH}/log"\n'
     f'\t"{GH_MH}/transport/socks5"\n'
     f'\t"{GH_MH}/tunnel"\n'
+    f'\tyaml "{YAML_PKG}"\n'
     ')'
 )
 ln_code = re.sub(r'import\s*\([\s\S]*?\)', ebpf_imports, ebpf_tmpl, count=1)
