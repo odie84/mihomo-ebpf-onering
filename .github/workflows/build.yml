@@ -68,7 +68,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-cores
-          name: Mihomo-eBPF-Onering-XHTTP (AArch64 Unified)
+          name: Mihomo-eBPF-Onering-XHTTP (AArch64)
           files: release/*
           draft: false
           prerelease: false
