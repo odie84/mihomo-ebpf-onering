@@ -17,6 +17,7 @@ ebpf_imports = (
     '\t"context"\n'
     '\t_ "embed"\n'
     '\t"encoding/binary"\n'
+    '\t"fmt"\n'
     '\t"net"\n'
     '\t"net/netip"\n'
     '\t"os"\n'
