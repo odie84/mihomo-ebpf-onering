@@ -337,6 +337,7 @@ func (p *ebpfPacket) WriteBack(b []byte, addr net.Addr) (int, error) {
 var activeEBPF *Listener
 
 func ReCreate(cfg Config) {
+	fmt.Fprintf(os.Stderr, "[eBPF] ReCreate called: enable=%v local=%v iface=%v\n", cfg.Enable, cfg.Local, cfg.Interface)
 	if activeEBPF != nil {
 		_ = activeEBPF.Close()
 		activeEBPF = nil
@@ -346,7 +347,7 @@ func ReCreate(cfg Config) {
 	}
 	ln, err := New(cfg)
 	if err != nil {
-		log.Errorln("[eBPF] start error: %v", err)
+		fmt.Fprintf(os.Stderr, "[eBPF] start error: %v\n", err)
 		return
 	}
 	activeEBPF = ln
