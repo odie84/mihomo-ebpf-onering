@@ -24,7 +24,7 @@ jobs:
           git clone --depth 1 "${GH_BASE}/zhangruiqiu/mihomo.git" mihomo-upstream
           git clone --depth 1 "${GH_BASE}/jhopan/clash-onering.git" onering-kit
 
-      - name: Apply sing-tun & OneRing v2 Patches
+            - name: Apply sing-tun & OneRing v2 Patches
         working-directory: mihomo-upstream
         run: |
           if [ -f .github/patch/sing-tun.patch ]; then
@@ -34,6 +34,15 @@ jobs:
           cp ../onering-kit/onering.go adapter/outbound/onering.go
           git apply --whitespace=nowarn --3way ../onering-kit/onering.patch || git apply --whitespace=nowarn --reject ../onering-kit/onering.patch || true
           find . -name "*.rej" -exec head -n 50 {} +
+          python3 - << 'EOF'
+          import pathlib
+          p = pathlib.Path("component/dialer/dialer.go")
+          lines = p.read_text().splitlines()
+          for idx in range(max(0, 95), min(len(lines), 120)):
+              if "ctx" in lines[idx] and "context.Background()" not in lines[idx]:
+                  lines[idx] = lines[idx].replace("ctx", "context.Background()")
+          p.write_text("\n".join(lines) + "\n")
+          EOF
 
       - name: Build Mihomo (linux-arm64)
         working-directory: mihomo-upstream
